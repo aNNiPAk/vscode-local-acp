@@ -39,7 +39,7 @@ git tag -a v0.1.0 -m 'Local ACP v0.1.0'
 git push origin refs/tags/v0.1.0
 ```
 
-Use a new version tag for a new build.
+If the tag push did not start a run, select `main` in **Run workflow** and enter the existing tag in **release_tag**. This builds that tag and publishes the same release. Use a new version tag for a new build.
 
 ## Maintenance
 
