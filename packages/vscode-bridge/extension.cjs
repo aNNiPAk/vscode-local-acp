@@ -1,9 +1,33 @@
 const vscode = require('vscode');
 const { realpath, stat } = require('node:fs/promises');
 const path = require('node:path');
-const { pathToFileURL } = require('node:url');
+const { fileURLToPath, pathToFileURL } = require('node:url');
 const { randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
+
+async function fileContext(content, cwd) {
+  const links = content.filter(part => part.type === 'resource_link');
+  if (links.length > 32) throw Error('A prompt can attach at most 32 file links.');
+  return Promise.all(links.map(async ({ uri }) => {
+    const url = new URL(uri);
+    if (url.protocol !== 'file:' || url.host || url.search) throw Error('Expected a local workspace file link.');
+    const range = url.hash && /^#L([1-9]\d*)(?:-L([1-9]\d*))?$/.exec(url.hash);
+    if (url.hash && !range) throw Error('Expected a file link with #L10 or #L10-L20.');
+    const start = range ? Number(range[1]) : undefined;
+    const end = range ? Number(range[2] ?? range[1]) : undefined;
+    if (range && (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start || end >= 2147483647)) {
+      throw Error('Invalid file line range.');
+    }
+    url.hash = '';
+    const file = await realpath(fileURLToPath(url));
+    const relative = path.relative(cwd, file);
+    if (!relative || relative === '..' || relative.startsWith('..' + path.sep) ||
+        path.isAbsolute(relative) || !(await stat(file)).isFile()) {
+      throw Error('File links must point to a file inside the current workspace.');
+    }
+    return { uri: pathToFileURL(file).href, start, end };
+  }));
+}
 
 async function createBackend({ modelId, endpoint }) {
   const folders = vscode.workspace.workspaceFolders;
@@ -15,9 +39,9 @@ async function createBackend({ modelId, endpoint }) {
   const root = path.resolve(__dirname, '../..');
   const { createWorkspaceCatalog } = await import(pathToFileURL(path.join(root, 'dist/vscode-bridge/catalog.js')).href);
   const { liveResponseUpdates } = await import(pathToFileURL(path.join(root, 'dist/vscode-bridge/tool-updates.js')).href);
-  const command = (operation, id, turn, text) => vscode.commands.executeCommand(
+  const command = (operation, id, turn, text, files) => vscode.commands.executeCommand(
     'workbench.action.chat.inspectChatModel', 'local-acp-session',
-    operation, folder.toString(), id, turn, text, modelId, endpoint);
+    operation, folder.toString(), id, turn, text, modelId, endpoint, files);
   const pending = new Set();
   return {
     async create(workspace) {
@@ -28,8 +52,7 @@ async function createBackend({ modelId, endpoint }) {
       'workbench.action.chat.inspectChatModel', 'local-acp-catalog', folder.toString(), id, offset, live === true),
     id => command('attach', id)),
     async prompt(sessionId, content, signal, publish) {
-      if (!content.length || content.some(part => part.type !== 'text')) throw Error('Expected a text message.');
-      const text = content.map(part => part.text).join('\n\n');
+      const text = content.filter(part => part.type === 'text').map(part => part.text).join('\n\n');
       if (signal.aborted) return 'cancelled';
       if (pending.has(sessionId)) throw Error('A turn is already running in this VS Code session.');
       pending.add(sessionId);
@@ -38,7 +61,9 @@ async function createBackend({ modelId, endpoint }) {
       const previousText = new Map();
       const previousTools = new Map();
       try {
-        const requestId = await command('submit', sessionId, turn, text);
+        const files = await fileContext(content, cwd);
+        if (signal.aborted) return 'cancelled';
+        const requestId = await command(files.length ? 'submit-with-files' : 'submit', sessionId, turn, text, files);
         if (typeof requestId !== 'string' || !requestId) throw Error('Local Harness did not return a request ID.');
         await publish({
           sessionUpdate: 'agent_message_chunk',

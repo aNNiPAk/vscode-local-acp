@@ -128,7 +128,10 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
       requireHandshake();
       if (!sessions.has(sessionId)) throw RequestError.resourceNotFound();
       if (active.has(sessionId)) throw RequestError.invalidRequest(undefined, 'Turn in progress');
-      if (prompt.some(part => part.type !== 'text')) throw RequestError.invalidParams(undefined, 'Expected text');
+      if (!prompt.some(part => part.type === 'text' && part.text.trim()) ||
+          prompt.some(part => part.type !== 'text' && part.type !== 'resource_link')) {
+        throw RequestError.invalidParams(undefined, 'Expected text with optional local file links');
+      }
       const controller = new AbortController();
       active.set(sessionId, controller);
       try {

@@ -20,4 +20,6 @@ Configure the model in a dedicated VS Code profile. For BB, run `scripts/install
 
 ## Maintenance
 
+The 1.150 TypeScript patch accepts ACP `resource_link` blocks alongside a text prompt. Attachments must resolve to files in the current workspace. Use a file URI with `#L10` or `#L10-L20` for line references. This feature requires an editor built with the updated source patch.
+
 When updating VS Code, port `patches/vscode-insiders-1.150/local-acp-source.patch` to the new upstream commit. Check the Workbench chat and Copilot Chat changes, build Windows x64, then confirm that a BB reply reaches the original VS Code chat and uses the configured local model. Record the upstream commit for each release.

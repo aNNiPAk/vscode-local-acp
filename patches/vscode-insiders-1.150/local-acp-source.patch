@@ -1,5 +1,5 @@
 diff --git a/extensions/copilot/src/platform/networking/node/baseFetchFetcher.ts b/extensions/copilot/src/platform/networking/node/baseFetchFetcher.ts
-index 4af9082..56f08af 100644
+index 4af9082a..56f08af4 100644
 --- a/extensions/copilot/src/platform/networking/node/baseFetchFetcher.ts
 +++ b/extensions/copilot/src/platform/networking/node/baseFetchFetcher.ts
 @@ -12,6 +12,13 @@ import { stringifyJsonBody } from '../common/jsonBody';
@@ -27,7 +27,7 @@ index 4af9082..56f08af 100644
  			resp.status,
  			resp.statusText,
 diff --git a/src/vs/workbench/contrib/chat/browser/actions/chatDeveloperActions.ts b/src/vs/workbench/contrib/chat/browser/actions/chatDeveloperActions.ts
-index 1de2821..79d74b5 100644
+index 1de28213..4a20d0a5 100644
 --- a/src/vs/workbench/contrib/chat/browser/actions/chatDeveloperActions.ts
 +++ b/src/vs/workbench/contrib/chat/browser/actions/chatDeveloperActions.ts
 @@ -3,8 +3,10 @@
@@ -67,7 +67,7 @@ index 1de2821..79d74b5 100644
  import { IWorkbenchEnvironmentService } from '../../../../services/environment/common/environmentService.js';
  
  function uriReplacer(_key: string, value: unknown): unknown {
-@@ -312,6 +319,485 @@ class LogChatIndexAction extends Action2 {
+@@ -312,6 +319,505 @@ class LogChatIndexAction extends Action2 {
  	}
  }
  
@@ -163,7 +163,7 @@ index 1de2821..79d74b5 100644
 +	}
 +}
 +
-+async function runLocalACP(accessor: ServicesAccessor, [operation, workspaceUri, sessionId, turnId, text, modelId, endpoint]: readonly unknown[]) {
++async function runLocalACP(accessor: ServicesAccessor, [operation, workspaceUri, sessionId, turnId, text, modelId, endpoint, files]: readonly unknown[]) {
 +	const environment = accessor.get(IWorkbenchEnvironmentService);
 +	const context = accessor.get(IWorkspaceContextService);
 +	const chat = accessor.get(IChatService);
@@ -243,7 +243,7 @@ index 1de2821..79d74b5 100644
 +			cancelled: response.isCanceled, failed: !!response.result?.errorDetails,
 +		};
 +	}
-+	if (operation !== 'submit' || typeof text !== 'string' || typeof modelId !== 'string' ||
++	if ((operation !== 'submit' && operation !== 'submit-with-files') || typeof text !== 'string' || typeof modelId !== 'string' ||
 +		typeof endpoint !== 'string' || !text.trim() || /^\s*[@/]/.test(text)) {
 +		throw new Error('Expected a plain chat prompt and a configured local model.');
 +	}
@@ -259,7 +259,27 @@ index 1de2821..79d74b5 100644
 +		throw new Error('The Local Harness session already has a pending or duplicate turn.');
 +	}
 +	widget.input.setChatMode(ChatModeKind.Agent, true, true);
++	if (operation === 'submit-with-files' && (!Array.isArray(files) || !files.length || files.length > 32)) {
++		throw new Error('Expected up to 32 attachments.');
++	}
++	const attachedContext = operation === 'submit-with-files' && Array.isArray(files) ? files.map(file => {
++		const uri = URI.parse(typeof file?.uri === 'string' ? file.uri : '');
++		if (uri.scheme !== 'file' || uri.authority || uri.query || uri.fragment || !context.isInsideWorkspace(uri)) {
++			throw new Error('Expected a local workspace file.');
++		}
++		const { start, end } = file;
++		if (start !== undefined || end !== undefined) {
++			if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start || end >= 2147483647) {
++				throw new Error('Invalid attachment line range.');
++			}
++		}
++		const value = start === undefined ? uri : {
++			uri, range: { startLineNumber: start, startColumn: 1, endLineNumber: end + 1, endColumn: 1 },
++		};
++		return { kind: 'file' as const, id: `${uri.toString()}#${start ?? ''}:${end ?? ''}`, name: uri.path.split('/').pop() || uri.path, value };
++	}) : undefined;
 +	const result = await chat.sendRequest(resource, text, {
++		attachedContext,
 +		userSelectedTools: widget.getModeRequestOptions().userSelectedTools,
 +		userSelectedModelId: identifier,
 +		noCommandDetection: true,
@@ -553,7 +573,7 @@ index 1de2821..79d74b5 100644
  class InspectChatModelAction extends Action2 {
  	static readonly ID = 'workbench.action.chat.inspectChatModel';
  
-@@ -326,7 +812,26 @@ class InspectChatModelAction extends Action2 {
+@@ -326,7 +832,26 @@ class InspectChatModelAction extends Action2 {
  		});
  	}
  
