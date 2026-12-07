@@ -27,7 +27,7 @@ index 4af9082a..56f08af4 100644
  			resp.status,
  			resp.statusText,
 diff --git a/src/vs/workbench/contrib/chat/browser/actions/chatDeveloperActions.ts b/src/vs/workbench/contrib/chat/browser/actions/chatDeveloperActions.ts
-index 1de28213..0ad4fad2 100644
+index 1de28213..169ca722 100644
 --- a/src/vs/workbench/contrib/chat/browser/actions/chatDeveloperActions.ts
 +++ b/src/vs/workbench/contrib/chat/browser/actions/chatDeveloperActions.ts
 @@ -3,8 +3,10 @@
@@ -68,7 +68,7 @@ index 1de28213..0ad4fad2 100644
  import { IWorkbenchEnvironmentService } from '../../../../services/environment/common/environmentService.js';
  
  function uriReplacer(_key: string, value: unknown): unknown {
-@@ -312,6 +320,536 @@ class LogChatIndexAction extends Action2 {
+@@ -312,6 +320,538 @@ class LogChatIndexAction extends Action2 {
  	}
  }
  
@@ -164,19 +164,23 @@ index 1de28213..0ad4fad2 100644
 +	}
 +}
 +
-+async function runLocalACP(accessor: ServicesAccessor, [operation, workspaceUri, sessionId, turnId, text, modelId, endpoint, files, mode = ChatModeKind.Agent]: readonly unknown[]) {
++function localACPWorkspaceMatches(context: IWorkspaceContextService, primary: unknown, roots: unknown): boolean {
++	const folders = context.getWorkspace().folders;
++	return typeof primary === 'string' && Array.isArray(roots) && roots[0] === primary &&
++		folders.length === roots.length && folders.every((folder, index) =>
++			folder.uri.scheme === 'file' && !folder.uri.authority && folder.uri.toString() === roots[index]);
++}
++
++async function runLocalACP(accessor: ServicesAccessor, [operation, workspaceUri, sessionId, turnId, text, modelId, endpoint, files, mode = ChatModeKind.Agent, roots = [workspaceUri]]: readonly unknown[]) {
 +	const environment = accessor.get(IWorkbenchEnvironmentService);
 +	const context = accessor.get(IWorkspaceContextService);
 +	const chat = accessor.get(IChatService);
 +	const widgets = accessor.get(IChatWidgetService);
 +	const configuration = accessor.get(IConfigurationService);
 +	const workspace = context.getWorkspace();
-+	const folder = workspace.folders[0];
 +	const validWorkspace = () => context.getWorkspace().id === workspace.id &&
-+		context.getWorkspace().folders.length === 1 &&
-+		context.getWorkspace().folders[0]?.uri.toString() === workspaceUri;
-+	if (!environment.isExtensionDevelopment || environment.remoteAuthority ||
-+		folder?.uri.scheme !== 'file' || !validWorkspace()) {
++		localACPWorkspaceMatches(context, workspaceUri, roots);
++	if (!environment.isExtensionDevelopment || environment.remoteAuthority || !validWorkspace()) {
 +		throw new Error('Expected a matching local workspace.');
 +	}
 +
@@ -386,21 +390,19 @@ index 1de28213..0ad4fad2 100644
 +	return identifier;
 +}
 +
-+async function readLocalACPCatalog(accessor: ServicesAccessor, workspaceUri: string, sessionId: string | undefined, offset: number, live: boolean) {
++async function readLocalACPCatalog(accessor: ServicesAccessor, workspaceUri: string, sessionId: string | undefined, offset: number, live: boolean, roots: unknown = [workspaceUri]) {
 +	const environment = accessor.get(IWorkbenchEnvironmentService);
 +	const context = accessor.get(IWorkspaceContextService);
 +	const chat = accessor.get(IChatService);
 +	const agentSessions = accessor.get(IAgentSessionsService);
 +	const workspace = context.getWorkspace();
-+	const folder = workspace.folders[0];
 +	if (!environment.isExtensionDevelopment || environment.remoteAuthority ||
-+		workspace.folders.length !== 1 || folder.uri.scheme !== 'file' ||
-+		folder.uri.toString() !== workspaceUri || !Number.isSafeInteger(offset) || offset < 0) {
++		!localACPWorkspaceMatches(context, workspaceUri, roots) || !Number.isSafeInteger(offset) || offset < 0) {
 +		throw new Error('Expected the current local workspace and a valid history offset.');
 +	}
 +	const checkWorkspace = () => {
 +		if (context.getWorkspace().id !== workspace.id ||
-+			context.getWorkspace().folders[0]?.uri.toString() !== workspaceUri) {
++			!localACPWorkspaceMatches(context, workspaceUri, roots)) {
 +			throw new Error('Workspace changed during chat access.');
 +		}
 +	};
@@ -605,7 +607,7 @@ index 1de28213..0ad4fad2 100644
  class InspectChatModelAction extends Action2 {
  	static readonly ID = 'workbench.action.chat.inspectChatModel';
  
-@@ -326,7 +864,32 @@ class InspectChatModelAction extends Action2 {
+@@ -326,7 +866,32 @@ class InspectChatModelAction extends Action2 {
  		});
  	}
  
@@ -615,7 +617,7 @@ index 1de28213..0ad4fad2 100644
 +			return runLocalACP(accessor, args.slice(1));
 +		}
 +		if (args[0] === 'local-acp-validate-model' && typeof args[1] === 'string' && typeof args[2] === 'string') {
-+			if (args[3] === 'context-v2') {
++			if (args[3] === 'context-v2' || args[3] === 'workspace-v2') {
 +				return (await validateLocalACPModel(accessor, args[1], args[2])) !== undefined;
 +			}
 +			if (args[3] === 'list') {
@@ -625,7 +627,7 @@ index 1de28213..0ad4fad2 100644
 +		}
 +		if (args[0] === 'local-acp-catalog' && typeof args[1] === 'string' &&
 +			(typeof args[2] === 'string' || args[2] === undefined) && typeof args[3] === 'number') {
-+			return readLocalACPCatalog(accessor, args[1], args[2], args[3], args[4] === true);
++			return readLocalACPCatalog(accessor, args[1], args[2], args[3], args[4] === true, args[5]);
 +		}
 +		if (args[0] === 'local-acp-fixture-response' && typeof args[1] === 'string' && typeof args[2] === 'string') {
 +			return readLocalACPFixtureResponse(accessor, args[1], args[2]);
@@ -639,7 +641,7 @@ index 1de28213..0ad4fad2 100644
  		const chatWidgetService = accessor.get(IChatWidgetService);
  		const editorService = accessor.get(IEditorService);
  		const widget = chatWidgetService.lastFocusedWidget;
-@@ -363,6 +926,7 @@ class InspectChatModelAction extends Action2 {
+@@ -363,6 +928,7 @@ class InspectChatModelAction extends Action2 {
  				pinned: true
  			}
  		});

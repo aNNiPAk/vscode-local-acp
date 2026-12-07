@@ -22,7 +22,10 @@ if (!$Endpoint.IsAbsoluteUri -or $Endpoint.Scheme -notin @('http', 'https') -or
 $editorExe = (Resolve-Path -LiteralPath $Editor).Path
 if ([IO.Path]::GetExtension($editorExe) -ine '.exe') { throw 'Supply the executable of the isolated, patched VS Code build.' }
 $folder = (Resolve-Path -LiteralPath $Workspace).Path
-if (!(Test-Path -LiteralPath $folder -PathType Container)) { throw 'Expected a workspace folder.' }
+if (!(Test-Path -LiteralPath $folder -PathType Container) -and
+    [IO.Path]::GetExtension($folder) -ine '.code-workspace') {
+    throw 'Expected a workspace folder or .code-workspace file.'
+}
 $profile = [IO.Path]::GetFullPath($ProfileRoot)
 $root = Split-Path -Parent $PSScriptRoot
 $extension = Join-Path $root 'packages/vscode-bridge'

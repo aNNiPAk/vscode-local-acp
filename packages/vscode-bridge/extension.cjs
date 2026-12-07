@@ -5,7 +5,7 @@ const { fileURLToPath, pathToFileURL } = require('node:url');
 const { randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 
-async function promptContext(content, cwd) {
+async function promptContext(content, roots) {
   const attachments = content.filter(part => part.type !== 'text');
   if (attachments.length > 32) throw Error('A prompt can attach at most 32 items.');
   let bytes = 0;
@@ -30,10 +30,11 @@ async function promptContext(content, cwd) {
     }
     url.hash = '';
     const file = await realpath(fileURLToPath(url));
-    const relative = path.relative(cwd, file);
-    if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
-      throw Error('Links must point inside the current workspace.');
-    }
+    const contained = roots.some(root => {
+      const relative = path.relative(root, file);
+      return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+    });
+    if (!contained) throw Error('Links must point inside the current workspace.');
     const info = await stat(file);
     if (info.isDirectory() && !range) return { kind: 'directory', uri: pathToFileURL(file).href };
     if (!info.isFile()) throw Error('Expected a file, or a folder without a line range.');
@@ -43,22 +44,33 @@ async function promptContext(content, cwd) {
 
 async function createBackend({ modelId, endpoint }) {
   const folders = vscode.workspace.workspaceFolders;
-  if (vscode.env.remoteName || folders?.length !== 1 || folders[0].uri.scheme !== 'file') {
-    throw Error('Open a single local workspace to start VS Code Local ACP.');
+  if (vscode.env.remoteName || !folders?.length || folders.some(folder => folder.uri.scheme !== 'file' || folder.uri.authority)) {
+    throw Error('Open a local workspace to start VS Code Local ACP.');
   }
   const folder = folders[0].uri;
-  const cwd = await realpath(folder.fsPath);
+  const workspaceUris = folders.map(folder => folder.uri.toString());
+  const roots = await Promise.all(folders.map(folder => realpath(folder.uri.fsPath)));
+  const [cwd, ...additionalDirectories] = roots;
+  if (new Set(roots.map(root => root.toLowerCase())).size !== roots.length) {
+    throw Error('Workspace folders must resolve to distinct directories.');
+  }
   const root = path.resolve(__dirname, '../..');
   const { createWorkspaceCatalog } = await import(pathToFileURL(path.join(root, 'dist/vscode-bridge/catalog.js')).href);
   const { liveResponseUpdates } = await import(pathToFileURL(path.join(root, 'dist/vscode-bridge/tool-updates.js')).href);
   const embeddedContext = await vscode.commands.executeCommand(
     'workbench.action.chat.inspectChatModel', 'local-acp-validate-model', modelId, endpoint, 'context-v2') === true;
+  const multiRoot = await vscode.commands.executeCommand(
+    'workbench.action.chat.inspectChatModel', 'local-acp-validate-model', modelId, endpoint, 'workspace-v2') === true;
+  if (additionalDirectories.length && !multiRoot) {
+    throw Error('This editor build does not support additional workspace directories.');
+  }
   const command = (operation, id, turn, text, files, selectedModel = modelId, mode) => vscode.commands.executeCommand(
     'workbench.action.chat.inspectChatModel', 'local-acp-session',
-    operation, folder.toString(), id, turn, text, selectedModel, endpoint, files, mode);
+    operation, folder.toString(), id, turn, text, selectedModel, endpoint, files, mode, workspaceUris);
   const pending = new Set();
   return {
     embeddedContext,
+    additionalDirectories: multiRoot ? additionalDirectories : undefined,
     async configOptions() {
       const options = await vscode.commands.executeCommand(
         'workbench.action.chat.inspectChatModel', 'local-acp-validate-model', modelId, endpoint, 'list');
@@ -76,7 +88,7 @@ async function createBackend({ modelId, endpoint }) {
       return command('create');
     },
     catalog: createWorkspaceCatalog(cwd, (id, offset, live) => vscode.commands.executeCommand(
-      'workbench.action.chat.inspectChatModel', 'local-acp-catalog', folder.toString(), id, offset, live === true),
+      'workbench.action.chat.inspectChatModel', 'local-acp-catalog', folder.toString(), id, offset, live === true, workspaceUris),
     id => command('attach', id)),
     async prompt(sessionId, content, signal, publish, selection) {
       const text = content.filter(part => part.type === 'text').map(part => part.text).join('\n\n');
@@ -88,7 +100,7 @@ async function createBackend({ modelId, endpoint }) {
       const previousText = new Map();
       const previousTools = new Map();
       try {
-        const files = await promptContext(content, cwd);
+        const files = await promptContext(content, roots);
         if (signal.aborted) return 'cancelled';
         const operation = files.some(item => item.kind !== 'file') ? 'submit-with-context' : files.length ? 'submit-with-files' : 'submit';
         if (operation === 'submit-with-context' && !embeddedContext) throw Error('This editor build does not support folder or text attachments.');

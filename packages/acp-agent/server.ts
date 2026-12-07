@@ -12,6 +12,7 @@ import { traceRequest, type DiagnosticSink } from './diagnostics.js';
 export interface EditorBackend {
   create(workspace: string): Promise<string>;
   embeddedContext?: boolean;
+  additionalDirectories?: readonly string[];
   configOptions?(): Promise<SelectOption[] | undefined>;
   catalog?: {
     list(workspace: string, cursor?: string): Promise<ListSessionsResponse>;
@@ -38,14 +39,14 @@ async function canonicalWorkspace(cwd: string | null | undefined) {
   return workspace;
 }
 
-function checkSessionResources(servers: readonly McpServer[], directories?: readonly string[]) {
-  if (!servers.length && !directories?.length) return undefined;
+function checkSessionResources(servers: readonly McpServer[]) {
+  if (!servers.length) return undefined;
   const [bridge] = servers;
   // BB attaches its own dynamic-tool descriptor to ordinary threads. Local Harness owns its tools.
-  if (!directories?.length && servers.length === 1 && bridge.name === 'bb-bridge' && 'command' in bridge) {
+  if (servers.length === 1 && bridge.name === 'bb-bridge' && 'command' in bridge) {
     return { bbDynamicToolsImported: false };
   }
-  throw RequestError.invalidParams(undefined, 'External MCP servers and additional directories are unsupported');
+  throw RequestError.invalidParams(undefined, 'External MCP servers are unsupported');
 }
 
 export function serve(backend: EditorBackend, input: Readable, output: Writable,
@@ -58,6 +59,17 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
   function requireHandshake() {
     if (!initialized) throw RequestError.invalidRequest(undefined, 'Initialize first');
   }
+  async function checkDirectories(directories: readonly string[] = []) {
+    const expected = backend.additionalDirectories ?? [];
+    if (directories.length !== expected.length) {
+      throw RequestError.invalidParams(undefined, 'Additional directories must match the open VS Code workspace.');
+    }
+    const actual = await Promise.all(directories.map(canonicalWorkspace));
+    const key = (directory: string) => process.platform === 'win32' ? directory.toLowerCase() : directory;
+    if (actual.some((directory, index) => key(directory) !== key(expected[index]))) {
+      throw RequestError.invalidParams(undefined, 'Additional directories must match the open VS Code workspace in order.');
+    }
+  }
   const connection = new AgentSideConnection(client => ({
     initialize: params => traceRequest(diagnostics?.write, 'initialize', async () => {
       if (params.protocolVersion !== PROTOCOL_VERSION) {
@@ -67,7 +79,13 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
       return {
         protocolVersion: PROTOCOL_VERSION,
         agentCapabilities: {
-          ...(catalog && { loadSession: true, sessionCapabilities: { list: {} } }),
+          ...(catalog && { loadSession: true }),
+          ...((catalog || backend.additionalDirectories) && {
+            sessionCapabilities: {
+              ...(catalog && { list: {} }),
+              ...(backend.additionalDirectories && { additionalDirectories: {} }),
+            },
+          }),
           ...(backend.embeddedContext && { promptCapabilities: { embeddedContext: true } }),
         },
         authMethods: [],
@@ -88,7 +106,8 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
     }),
     newSession: ({ cwd, mcpServers, additionalDirectories }) => traceRequest(diagnostics?.write, 'session/new', async () => {
       requireHandshake();
-      const _meta = checkSessionResources(mcpServers, additionalDirectories);
+      const _meta = checkSessionResources(mcpServers);
+      await checkDirectories(additionalDirectories ?? undefined);
       const workspace = await canonicalWorkspace(cwd);
       const configOptions = await backend.configOptions?.();
       const sessionId = await backend.create(workspace);
@@ -106,11 +125,15 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
         if (page.sessions.some(session => session.cwd !== workspace)) {
           throw RequestError.internalError(undefined, 'Catalog returned a different workspace');
         }
-        return page;
+        const directories = backend.additionalDirectories;
+        return directories?.length
+          ? { ...page, sessions: page.sessions.map(session => ({ ...session, additionalDirectories: [...directories] })) }
+          : page;
       }),
       loadSession: ({ cwd, sessionId, mcpServers, additionalDirectories }: LoadSessionRequest) => traceRequest(diagnostics?.write, 'session/load', async () => {
         requireHandshake();
-        const _meta = checkSessionResources(mcpServers, additionalDirectories);
+        const _meta = checkSessionResources(mcpServers);
+        await checkDirectories(additionalDirectories ?? undefined);
         if (!sessionId || active.has(sessionId) || sessions.has(sessionId)) {
           throw RequestError.invalidRequest(undefined, 'Session is already open or loading, or its ID is empty');
         }

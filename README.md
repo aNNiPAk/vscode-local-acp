@@ -26,4 +26,6 @@ A link that resolves to a folder inside the workspace becomes a native VS Code f
 
 On that source build, the agent advertises `model` and `mode` session options. The available models come from VS Code's Custom Endpoint provider and must match the endpoint supplied when starting the bridge. The built-in modes are Agent, Ask and Edit. In Agent mode the chat uses the current VS Code tool selection, including MCP tools enabled there. ACP clients can change the options between turns. Each newly opened ACP session starts with the launch model and Agent mode.
 
+For multiple working folders, save a local VS Code `.code-workspace` file and pass it as `-Workspace` when launching the editor. Put the primary folder first. In BB, use that folder as the session working directory and supply the remaining roots as ACP `additionalDirectories` in the same order. Local ACP verifies those roots against the workspace already open in VS Code. File and folder attachments can resolve inside any of those roots. Tool approvals remain in VS Code.
+
 When updating VS Code, port `patches/vscode-insiders-1.150/local-acp-source.patch` to the new upstream commit. Check the Workbench chat and Copilot Chat changes, build Windows x64, then confirm that a BB reply reaches the original VS Code chat and uses the configured local model. Record the upstream commit for each release.
