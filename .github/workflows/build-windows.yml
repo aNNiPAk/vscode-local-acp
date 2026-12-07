@@ -3,6 +3,7 @@ name: Build Local ACP for Windows
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
     inputs:
@@ -46,7 +47,7 @@ jobs:
           if-no-files-found: error
 
   editor:
-    if: github.event_name == 'workflow_dispatch' && inputs.build_editor
+    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.build_editor)
     runs-on: windows-2025
     timeout-minutes: 120
     steps:
@@ -90,3 +91,28 @@ jobs:
           name: local-acp-editor-win32-x64
           path: ${{ runner.temp }}/local-acp-editor-win32-x64.zip*
           if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [bridge, editor]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: local-acp-*
+          path: release
+          merge-multiple: true
+      - name: Verify and publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        working-directory: release
+        run: |
+          set -euo pipefail
+          sha256sum --check local-acp-windows-x64.zip.sha256 local-acp-editor-win32-x64.zip.sha256
+          gh release create "$RELEASE_TAG" --verify-tag --generate-notes --title "Local ACP $RELEASE_TAG" \
+            local-acp-windows-x64.zip local-acp-windows-x64.zip.sha256 \
+            local-acp-editor-win32-x64.zip local-acp-editor-win32-x64.zip.sha256
