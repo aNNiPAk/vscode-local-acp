@@ -13,7 +13,8 @@ param(
     [string]$ExtensionsDirectory,
     [switch]$UseDefaultSharedData,
     [switch]$AutoStart,
-    [switch]$DiagnosticLogging
+    [switch]$DiagnosticLogging,
+    [switch]$EnableBbMcp
 )
 $ErrorActionPreference = 'Stop'
 if ($PipeName -cnotmatch '^vscode-local-acp-[a-f0-9]{32}$') { throw 'Invalid Local ACP pipe name.' }
@@ -52,6 +53,7 @@ $processInfo.Environment['LOCAL_ACP_RELAY'] = $relay
 $processInfo.Environment['LOCAL_ACP_PIPE_NAME'] = $PipeName
 $processInfo.Environment['LOCAL_ACP_AUTO_START'] = if ($AutoStart) { '1' } else { '0' }
 $processInfo.Environment['LOCAL_ACP_DEBUG'] = if ($DiagnosticLogging) { '1' } else { '0' }
+$processInfo.Environment['LOCAL_ACP_ENABLE_BB_MCP'] = if ($EnableBbMcp) { '1' } else { '0' }
 $process = [Diagnostics.Process]::Start($processInfo)
 try {
     [pscustomobject]@{ ProcessId = $process.Id; PipeName = $PipeName; ProfileRoot = $profile }

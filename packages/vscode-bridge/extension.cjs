@@ -42,7 +42,7 @@ async function promptContext(content, roots) {
   }));
 }
 
-async function createBackend({ modelId, endpoint }) {
+async function createBackend({ modelId, endpoint, enableBbMcp }) {
   const folders = vscode.workspace.workspaceFolders;
   if (vscode.env.remoteName || !folders?.length || folders.some(folder => folder.uri.scheme !== 'file' || folder.uri.authority)) {
     throw Error('Open a local workspace to start VS Code Local ACP.');
@@ -68,9 +68,51 @@ async function createBackend({ modelId, endpoint }) {
     'workbench.action.chat.inspectChatModel', 'local-acp-session',
     operation, folder.toString(), id, turn, text, selectedModel, endpoint, files, mode, workspaceUris);
   const pending = new Set();
+  let mcpBusy = false;
+  let mcpOwner;
   return {
     embeddedContext,
     additionalDirectories: multiRoot ? additionalDirectories : undefined,
+    ...(enableBbMcp && {
+      async registerMcp(servers, workspace) {
+        if (workspace !== cwd || !vscode.workspace.isTrusted) {
+          throw Error('BB MCP requires a matching trusted workspace.');
+        }
+        if (mcpBusy || mcpOwner || pending.size) throw Error('This VS Code window already has an active turn or BB MCP session.');
+        const [server] = servers;
+        if (servers.length !== 1 || server.name !== 'bb-bridge' || !path.isAbsolute(server.command ?? '') ||
+            path.extname(server.command).toLowerCase() !== '.exe' || !Array.isArray(server.args) || !Array.isArray(server.env)) {
+          throw Error('Expected the BB stdio bridge with an absolute executable path.');
+        }
+        mcpBusy = true;
+        try {
+          const executable = await realpath(server.command);
+          if (!(await stat(executable)).isFile()) throw Error('The BB MCP executable is unavailable.');
+          const approval = await vscode.window.showWarningMessage(
+            'Allow this BB session to register its MCP tool bridge in this VS Code window?',
+            { modal: true, detail: `Executable: ${executable}\nThe bridge receives connection settings from BB and remains registered while the ACP connection is open.` },
+            'Allow BB tools');
+          if (approval !== 'Allow BB tools' || !vscode.workspace.isTrusted) throw Error('BB MCP registration was declined.');
+          const currentRoots = vscode.workspace.workspaceFolders?.map(folder => folder.uri.toString());
+          if (JSON.stringify(currentRoots) !== JSON.stringify(workspaceUris)) throw Error('The VS Code workspace changed during approval.');
+          const definition = new vscode.McpStdioServerDefinition(
+            'Local ACP · BB tools', executable, [...server.args], Object.fromEntries(server.env.map(({ name, value }) => [name, value])));
+          definition.cwd = folder;
+          const registration = vscode.lm.registerMcpServerDefinitionProvider('bb-session-tools', {
+            provideMcpServerDefinitions: () => [definition],
+          });
+          const release = () => {
+            if (mcpOwner !== release) return;
+            mcpOwner = undefined;
+            registration.dispose();
+          };
+          mcpOwner = release;
+          return release;
+        } finally {
+          mcpBusy = false;
+        }
+      },
+    }),
     async configOptions() {
       const options = await vscode.commands.executeCommand(
         'workbench.action.chat.inspectChatModel', 'local-acp-validate-model', modelId, endpoint, 'list');
@@ -90,9 +132,12 @@ async function createBackend({ modelId, endpoint }) {
     catalog: createWorkspaceCatalog(cwd, (id, offset, live) => vscode.commands.executeCommand(
       'workbench.action.chat.inspectChatModel', 'local-acp-catalog', folder.toString(), id, offset, live === true, workspaceUris),
     id => command('attach', id)),
-    async prompt(sessionId, content, signal, publish, selection) {
+    async prompt(sessionId, content, signal, publish, selection, releaseMcp) {
       const text = content.filter(part => part.type === 'text').map(part => part.text).join('\n\n');
       if (signal.aborted) return 'cancelled';
+      if (mcpBusy || mcpOwner !== releaseMcp) {
+        throw Error('Only the ACP session that registered BB tools can send a turn while they are available.');
+      }
       if (pending.has(sessionId)) throw Error('A turn is already running in this VS Code session.');
       pending.add(sessionId);
       const turn = randomUUID();
@@ -192,6 +237,7 @@ function activate(context) {
       const settings = {
         relay: process.env.LOCAL_ACP_RELAY, pipe: process.env.LOCAL_ACP_PIPE_NAME,
         modelId: process.env.LOCAL_ACP_MODEL_ID, endpoint: process.env.LOCAL_ACP_ENDPOINT,
+        enableBbMcp: process.env.LOCAL_ACP_ENABLE_BB_MCP === '1',
         setPhase: value => { phase = value; },
         diagnostics: { write, debug: process.env.LOCAL_ACP_DEBUG === '1' },
       };

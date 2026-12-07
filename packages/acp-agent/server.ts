@@ -13,6 +13,7 @@ export interface EditorBackend {
   create(workspace: string): Promise<string>;
   embeddedContext?: boolean;
   additionalDirectories?: readonly string[];
+  registerMcp?(servers: readonly McpServer[], workspace: string): Promise<() => void>;
   configOptions?(): Promise<SelectOption[] | undefined>;
   catalog?: {
     list(workspace: string, cursor?: string): Promise<ListSessionsResponse>;
@@ -22,7 +23,8 @@ export interface EditorBackend {
       Promise<AsyncIterable<SessionUpdate> | undefined>;
   };
   prompt(sessionId: string, content: ContentBlock[], signal: AbortSignal,
-    publish: (update: SessionUpdate) => Promise<void>, selection?: ReadonlyMap<string, string>): Promise<StopReason>;
+    publish: (update: SessionUpdate) => Promise<void>, selection?: ReadonlyMap<string, string>,
+    releaseMcp?: () => void): Promise<StopReason>;
 }
 
 type SelectOption = Extract<SessionConfigOption, { type: 'select' }> & { options: SessionConfigSelectOption[] };
@@ -53,9 +55,11 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
   diagnostics?: { write: DiagnosticSink; debug?: boolean }) {
   const sessions = new Map<string, SelectOption[] | undefined>();
   const active = new Map<string, AbortController>();
+  const mcpRegistrations = new Map<string, () => void>();
   const catalog = backend.catalog;
   const debugLog = diagnostics?.debug ? diagnostics.write : undefined;
   let initialized = false;
+  let closed = false;
   function requireHandshake() {
     if (!initialized) throw RequestError.invalidRequest(undefined, 'Initialize first');
   }
@@ -69,6 +73,15 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
     if (actual.some((directory, index) => key(directory) !== key(expected[index]))) {
       throw RequestError.invalidParams(undefined, 'Additional directories must match the open VS Code workspace in order.');
     }
+  }
+  async function prepareMcp(servers: readonly McpServer[], workspace: string) {
+    if (!servers.length || !backend.registerMcp) return { meta: checkSessionResources(servers), release: undefined };
+    const release = await backend.registerMcp(servers, workspace);
+    if (closed) {
+      release();
+      throw RequestError.requestCancelled();
+    }
+    return { meta: { bbDynamicToolsImported: true }, release };
   }
   const connection = new AgentSideConnection(client => ({
     initialize: params => traceRequest(diagnostics?.write, 'initialize', async () => {
@@ -106,16 +119,23 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
     }),
     newSession: ({ cwd, mcpServers, additionalDirectories }) => traceRequest(diagnostics?.write, 'session/new', async () => {
       requireHandshake();
-      const _meta = checkSessionResources(mcpServers);
       await checkDirectories(additionalDirectories ?? undefined);
       const workspace = await canonicalWorkspace(cwd);
       const configOptions = await backend.configOptions?.();
-      const sessionId = await backend.create(workspace);
-      if (!sessionId || sessions.has(sessionId) || active.has(sessionId)) {
-        throw RequestError.internalError(undefined, 'Invalid new session identity');
+      const { meta, release } = await prepareMcp(mcpServers, workspace);
+      try {
+        const sessionId = await backend.create(workspace);
+        if (closed) throw RequestError.requestCancelled();
+        if (!sessionId || sessions.has(sessionId) || active.has(sessionId)) {
+          throw RequestError.internalError(undefined, 'Invalid new session identity');
+        }
+        sessions.set(sessionId, configOptions);
+        if (release) mcpRegistrations.set(sessionId, release);
+        return { sessionId, configOptions, ...(meta && { _meta: meta }) };
+      } catch (error) {
+        release?.();
+        throw error;
       }
-      sessions.set(sessionId, configOptions);
-      return { sessionId, configOptions, ...(_meta && { _meta }) };
     }, undefined, result => ({ sessionId: result.sessionId })),
     ...(catalog && {
       listSessions: ({ cwd, cursor }: ListSessionsRequest) => traceRequest(debugLog, 'session/list', async () => {
@@ -132,16 +152,19 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
       }),
       loadSession: ({ cwd, sessionId, mcpServers, additionalDirectories }: LoadSessionRequest) => traceRequest(diagnostics?.write, 'session/load', async () => {
         requireHandshake();
-        const _meta = checkSessionResources(mcpServers);
         await checkDirectories(additionalDirectories ?? undefined);
         if (!sessionId || active.has(sessionId) || sessions.has(sessionId)) {
           throw RequestError.invalidRequest(undefined, 'Session is already open or loading, or its ID is empty');
         }
         const controller = new AbortController();
         active.set(sessionId, controller);
+        let release: (() => void) | undefined;
         try {
           const workspace = await canonicalWorkspace(cwd);
           const configOptions = await backend.configOptions?.();
+          const mcp = await prepareMcp(mcpServers, workspace);
+          release = mcp.release;
+          if (controller.signal.aborted) throw RequestError.requestCancelled();
           const history = await catalog.open(workspace, sessionId, controller.signal);
           if (!history) throw RequestError.resourceNotFound();
           for await (const update of history) {
@@ -150,8 +173,10 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
           }
           if (controller.signal.aborted) throw RequestError.requestCancelled();
           sessions.set(sessionId, configOptions);
-          return { configOptions, ...(_meta && { _meta }) };
+          if (release) mcpRegistrations.set(sessionId, release);
+          return { configOptions, ...(mcp.meta && { _meta: mcp.meta }) };
         } finally {
+          if (!sessions.has(sessionId)) release?.();
           active.delete(sessionId);
         }
       }, undefined, () => ({ sessionId })),
@@ -183,7 +208,8 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
       try {
         const stopReason = await backend.prompt(sessionId, prompt, controller.signal,
           update => client.sessionUpdate({ sessionId, update }),
-          new Map(sessions.get(sessionId)?.map(option => [option.id, option.currentValue])));
+          new Map(sessions.get(sessionId)?.map(option => [option.id, option.currentValue])),
+          mcpRegistrations.get(sessionId));
         return { stopReason };
       } finally {
         active.delete(sessionId);
@@ -192,7 +218,10 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
     async cancel({ sessionId }) { active.get(sessionId)?.abort(); },
   }), ndJsonStream(Writable.toWeb(output), Readable.toWeb(input)));
   void connection.closed.then(() => {
+    closed = true;
     for (const turn of active.values()) turn.abort();
+    for (const release of mcpRegistrations.values()) release();
+    mcpRegistrations.clear();
   });
   return connection;
 }

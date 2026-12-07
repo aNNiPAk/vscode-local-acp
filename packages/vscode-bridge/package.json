@@ -7,6 +7,9 @@
   "activationEvents": ["onStartupFinished"],
   "main": "./extension.cjs",
   "contributes": {
+    "mcpServerDefinitionProviders": [
+      { "id": "bb-session-tools", "label": "Local ACP · BB tools" }
+    ],
     "commands": [
       { "command": "vscode-local-acp.start", "title": "Local ACP: Start Bridge" },
       { "command": "vscode-local-acp.stop", "title": "Local ACP: Stop Bridge" },
