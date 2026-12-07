@@ -4,13 +4,14 @@ import { Readable, Writable } from 'node:stream';
 import {
   AgentSideConnection, ndJsonStream, PROTOCOL_VERSION, RequestError,
   type ContentBlock, type ListSessionsRequest, type ListSessionsResponse, type LoadSessionRequest, type McpServer,
-  type SessionUpdate, type StopReason,
+  type SessionConfigOption, type SessionConfigSelectOption, type SessionUpdate, type StopReason,
 } from '@agentclientprotocol/sdk';
 import { traceRequest, type DiagnosticSink } from './diagnostics.js';
 
 /** A connection-bound editor backend owns its sessions and executes their turns. */
 export interface EditorBackend {
   create(workspace: string): Promise<string>;
+  configOptions?(): Promise<SelectOption[] | undefined>;
   catalog?: {
     list(workspace: string, cursor?: string): Promise<ListSessionsResponse>;
     history?(workspace: string, sessionId: string, offset: number): Promise<Record<string, unknown> | undefined>;
@@ -19,8 +20,10 @@ export interface EditorBackend {
       Promise<AsyncIterable<SessionUpdate> | undefined>;
   };
   prompt(sessionId: string, content: ContentBlock[], signal: AbortSignal,
-    publish: (update: SessionUpdate) => Promise<void>): Promise<StopReason>;
+    publish: (update: SessionUpdate) => Promise<void>, selection?: ReadonlyMap<string, string>): Promise<StopReason>;
 }
+
+type SelectOption = Extract<SessionConfigOption, { type: 'select' }> & { options: SessionConfigSelectOption[] };
 
 async function canonicalWorkspace(cwd: string | null | undefined) {
   if (!cwd || !isAbsolute(cwd)) {
@@ -46,7 +49,7 @@ function checkSessionResources(servers: readonly McpServer[], directories?: read
 
 export function serve(backend: EditorBackend, input: Readable, output: Writable,
   diagnostics?: { write: DiagnosticSink; debug?: boolean }) {
-  const sessions = new Set<string>();
+  const sessions = new Map<string, SelectOption[] | undefined>();
   const active = new Map<string, AbortController>();
   const catalog = backend.catalog;
   const debugLog = diagnostics?.debug ? diagnostics.write : undefined;
@@ -83,12 +86,13 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
       requireHandshake();
       const _meta = checkSessionResources(mcpServers, additionalDirectories);
       const workspace = await canonicalWorkspace(cwd);
+      const configOptions = await backend.configOptions?.();
       const sessionId = await backend.create(workspace);
       if (!sessionId || sessions.has(sessionId) || active.has(sessionId)) {
         throw RequestError.internalError(undefined, 'Invalid new session identity');
       }
-      sessions.add(sessionId);
-      return { sessionId, ...(_meta && { _meta }) };
+      sessions.set(sessionId, configOptions);
+      return { sessionId, configOptions, ...(_meta && { _meta }) };
     }, undefined, result => ({ sessionId: result.sessionId })),
     ...(catalog && {
       listSessions: ({ cwd, cursor }: ListSessionsRequest) => traceRequest(debugLog, 'session/list', async () => {
@@ -110,6 +114,7 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
         active.set(sessionId, controller);
         try {
           const workspace = await canonicalWorkspace(cwd);
+          const configOptions = await backend.configOptions?.();
           const history = await catalog.open(workspace, sessionId, controller.signal);
           if (!history) throw RequestError.resourceNotFound();
           for await (const update of history) {
@@ -117,13 +122,26 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
             await client.sessionUpdate({ sessionId, update });
           }
           if (controller.signal.aborted) throw RequestError.requestCancelled();
-          sessions.add(sessionId);
-          return _meta ? { _meta } : {};
+          sessions.set(sessionId, configOptions);
+          return { configOptions, ...(_meta && { _meta }) };
         } finally {
           active.delete(sessionId);
         }
       }, undefined, () => ({ sessionId })),
     }),
+    async setSessionConfigOption({ sessionId, configId, value }) {
+      requireHandshake();
+      if (!sessions.has(sessionId)) throw RequestError.resourceNotFound();
+      if (active.has(sessionId)) throw RequestError.invalidRequest(undefined, 'Turn in progress');
+      const configOptions = sessions.get(sessionId);
+      const option = configOptions?.find(item => item.id === configId);
+      if (!configOptions || !option || !option.options.some(item => item.value === value)) {
+        throw RequestError.invalidParams(undefined, 'Unknown session setting or value');
+      }
+      const next = configOptions.map(item => item === option ? { ...item, currentValue: String(value) } : item);
+      sessions.set(sessionId, next);
+      return { configOptions: next };
+    },
     prompt: ({ sessionId, prompt }) => traceRequest(diagnostics?.write, 'session/prompt', async () => {
       requireHandshake();
       if (!sessions.has(sessionId)) throw RequestError.resourceNotFound();
@@ -136,7 +154,8 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
       active.set(sessionId, controller);
       try {
         const stopReason = await backend.prompt(sessionId, prompt, controller.signal,
-          update => client.sessionUpdate({ sessionId, update }));
+          update => client.sessionUpdate({ sessionId, update }),
+          new Map(sessions.get(sessionId)?.map(option => [option.id, option.currentValue])));
         return { stopReason };
       } finally {
         active.delete(sessionId);

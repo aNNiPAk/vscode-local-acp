@@ -39,11 +39,23 @@ async function createBackend({ modelId, endpoint }) {
   const root = path.resolve(__dirname, '../..');
   const { createWorkspaceCatalog } = await import(pathToFileURL(path.join(root, 'dist/vscode-bridge/catalog.js')).href);
   const { liveResponseUpdates } = await import(pathToFileURL(path.join(root, 'dist/vscode-bridge/tool-updates.js')).href);
-  const command = (operation, id, turn, text, files) => vscode.commands.executeCommand(
+  const command = (operation, id, turn, text, files, selectedModel = modelId, mode) => vscode.commands.executeCommand(
     'workbench.action.chat.inspectChatModel', 'local-acp-session',
-    operation, folder.toString(), id, turn, text, modelId, endpoint, files);
+    operation, folder.toString(), id, turn, text, selectedModel, endpoint, files, mode);
   const pending = new Set();
   return {
+    async configOptions() {
+      const options = await vscode.commands.executeCommand(
+        'workbench.action.chat.inspectChatModel', 'local-acp-validate-model', modelId, endpoint, 'list');
+      if (!Array.isArray(options)) return undefined;
+      if (!options.some(option => option.value === modelId)) throw Error('The configured local model is unavailable.');
+      return [
+        { id: 'model', category: 'model', name: 'Model', type: 'select', currentValue: modelId, options },
+        { id: 'mode', category: 'mode', name: 'Mode', type: 'select', currentValue: 'agent', options: [
+          { value: 'agent', name: 'Agent' }, { value: 'ask', name: 'Ask' }, { value: 'edit', name: 'Edit' },
+        ] },
+      ];
+    },
     async create(workspace) {
       if (workspace !== cwd) throw Error('Workspace does not match this VS Code window.');
       return command('create');
@@ -51,7 +63,7 @@ async function createBackend({ modelId, endpoint }) {
     catalog: createWorkspaceCatalog(cwd, (id, offset, live) => vscode.commands.executeCommand(
       'workbench.action.chat.inspectChatModel', 'local-acp-catalog', folder.toString(), id, offset, live === true),
     id => command('attach', id)),
-    async prompt(sessionId, content, signal, publish) {
+    async prompt(sessionId, content, signal, publish, selection) {
       const text = content.filter(part => part.type === 'text').map(part => part.text).join('\n\n');
       if (signal.aborted) return 'cancelled';
       if (pending.has(sessionId)) throw Error('A turn is already running in this VS Code session.');
@@ -63,7 +75,8 @@ async function createBackend({ modelId, endpoint }) {
       try {
         const files = await fileContext(content, cwd);
         if (signal.aborted) return 'cancelled';
-        const requestId = await command(files.length ? 'submit-with-files' : 'submit', sessionId, turn, text, files);
+        const requestId = await command(files.length ? 'submit-with-files' : 'submit', sessionId, turn, text, files,
+          selection?.get('model'), selection?.get('mode'));
         if (typeof requestId !== 'string' || !requestId) throw Error('Local Harness did not return a request ID.');
         await publish({
           sessionUpdate: 'agent_message_chunk',

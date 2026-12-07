@@ -22,4 +22,6 @@ Configure the model in a dedicated VS Code profile. For BB, run `scripts/install
 
 The 1.150 TypeScript patch accepts ACP `resource_link` blocks alongside a text prompt. Attachments must resolve to files in the current workspace. Use a file URI with `#L10` or `#L10-L20` for line references. This feature requires an editor built with the updated source patch.
 
+On that source build, the agent advertises `model` and `mode` session options. The available models come from VS Code's Custom Endpoint provider and must match the endpoint supplied when starting the bridge. The built-in modes are Agent, Ask and Edit. In Agent mode the chat uses the current VS Code tool selection, including MCP tools enabled there. ACP clients can change the options between turns. Each newly opened ACP session starts with the launch model and Agent mode.
+
 When updating VS Code, port `patches/vscode-insiders-1.150/local-acp-source.patch` to the new upstream commit. Check the Workbench chat and Copilot Chat changes, build Windows x64, then confirm that a BB reply reaches the original VS Code chat and uses the configured local model. Record the upstream commit for each release.
