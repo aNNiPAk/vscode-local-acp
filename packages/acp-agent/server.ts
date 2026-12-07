@@ -192,6 +192,11 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
       if (savingConfig.has(sessionId)) throw RequestError.invalidRequest(undefined, 'Session settings are being saved');
       const configOptions = sessions.get(sessionId);
       const option = configOptions?.find(item => item.id === configId);
+      // Older BB agent registrations use this placeholder for the native model.
+      if (configOptions && option?.id === 'model' && value === 'vscode-local' &&
+          !option.options.some(item => item.value === value)) {
+        return { configOptions };
+      }
       if (!configOptions || !option || !option.options.some(item => item.value === value)) {
         throw RequestError.invalidParams(undefined, 'Unknown session setting or value');
       }

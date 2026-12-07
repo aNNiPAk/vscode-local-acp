@@ -119,7 +119,7 @@ async function createBackend({ modelId, endpoint, enableBbMcp, workspaceState })
   let mcpOwner;
   return {
     embeddedContext,
-    additionalDirectories: multiRoot ? additionalDirectories : undefined,
+    additionalDirectories: multiRoot && additionalDirectories.length ? additionalDirectories : undefined,
     ...(enableBbMcp && {
       async registerMcp(servers, workspace) {
         if (workspace !== cwd || !vscode.workspace.isTrusted) {
