@@ -14,7 +14,8 @@ export interface EditorBackend {
   embeddedContext?: boolean;
   additionalDirectories?: readonly string[];
   registerMcp?(servers: readonly McpServer[], workspace: string): Promise<() => void>;
-  configOptions?(): Promise<SelectOption[] | undefined>;
+  configOptions?(sessionId?: string): Promise<SelectOption[] | undefined>;
+  saveConfigOption?(sessionId: string, optionId: string, value: string): Promise<void>;
   catalog?: {
     list(workspace: string, cursor?: string): Promise<ListSessionsResponse>;
     history?(workspace: string, sessionId: string, offset: number): Promise<Record<string, unknown> | undefined>;
@@ -55,6 +56,7 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
   diagnostics?: { write: DiagnosticSink; debug?: boolean }) {
   const sessions = new Map<string, SelectOption[] | undefined>();
   const active = new Map<string, AbortController>();
+  const savingConfig = new Set<string>();
   const mcpRegistrations = new Map<string, () => void>();
   const catalog = backend.catalog;
   const debugLog = diagnostics?.debug ? diagnostics.write : undefined;
@@ -161,7 +163,7 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
         let release: (() => void) | undefined;
         try {
           const workspace = await canonicalWorkspace(cwd);
-          const configOptions = await backend.configOptions?.();
+          const configOptions = await backend.configOptions?.(sessionId);
           const mcp = await prepareMcp(mcpServers, workspace);
           release = mcp.release;
           if (controller.signal.aborted) throw RequestError.requestCancelled();
@@ -185,19 +187,28 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
       requireHandshake();
       if (!sessions.has(sessionId)) throw RequestError.resourceNotFound();
       if (active.has(sessionId)) throw RequestError.invalidRequest(undefined, 'Turn in progress');
+      if (savingConfig.has(sessionId)) throw RequestError.invalidRequest(undefined, 'Session settings are being saved');
       const configOptions = sessions.get(sessionId);
       const option = configOptions?.find(item => item.id === configId);
       if (!configOptions || !option || !option.options.some(item => item.value === value)) {
         throw RequestError.invalidParams(undefined, 'Unknown session setting or value');
       }
-      const next = configOptions.map(item => item === option ? { ...item, currentValue: String(value) } : item);
-      sessions.set(sessionId, next);
-      return { configOptions: next };
+      if (typeof value !== 'string') throw RequestError.invalidParams();
+      const next = configOptions.map(item => item === option ? { ...item, currentValue: value } : item);
+      savingConfig.add(sessionId);
+      try {
+        await backend.saveConfigOption?.(sessionId, configId, value);
+        sessions.set(sessionId, next);
+        return { configOptions: next };
+      } finally {
+        savingConfig.delete(sessionId);
+      }
     },
     prompt: ({ sessionId, prompt }) => traceRequest(diagnostics?.write, 'session/prompt', async () => {
       requireHandshake();
       if (!sessions.has(sessionId)) throw RequestError.resourceNotFound();
       if (active.has(sessionId)) throw RequestError.invalidRequest(undefined, 'Turn in progress');
+      if (savingConfig.has(sessionId)) throw RequestError.invalidRequest(undefined, 'Session settings are being saved');
       if (!prompt.some(part => part.type === 'text' && part.text.trim()) ||
           prompt.some(part => part.type !== 'text' && part.type !== 'resource_link' &&
             !(backend.embeddedContext && part.type === 'resource' && 'text' in part.resource))) {

@@ -2,7 +2,7 @@ const vscode = require('vscode');
 const { open, realpath, stat } = require('node:fs/promises');
 const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const maxAttachmentBytes = 256 * 1024;
@@ -86,7 +86,7 @@ async function promptContext(content, roots, includeFileContents) {
   }));
 }
 
-async function createBackend({ modelId, endpoint, enableBbMcp }) {
+async function createBackend({ modelId, endpoint, enableBbMcp, workspaceState }) {
   const folders = vscode.workspace.workspaceFolders;
   if (vscode.env.remoteName || !folders?.length || folders.some(folder => folder.uri.scheme !== 'file' || folder.uri.authority)) {
     throw Error('Open a local workspace to start VS Code Local ACP.');
@@ -112,6 +112,9 @@ async function createBackend({ modelId, endpoint, enableBbMcp }) {
     'workbench.action.chat.inspectChatModel', 'local-acp-session',
     operation, folder.toString(), id, turn, text, selectedModel, endpoint, files, mode, workspaceUris);
   const pending = new Set();
+  const preferenceKey = 'local-acp.session-options.v1';
+  const sessionKey = id => createHash('sha256').update(id).digest('hex');
+  let writingPreferences = Promise.resolve();
   let mcpBusy = false;
   let mcpOwner;
   return {
@@ -157,12 +160,12 @@ async function createBackend({ modelId, endpoint, enableBbMcp }) {
         }
       },
     }),
-    async configOptions() {
+    async configOptions(sessionId) {
       const options = await vscode.commands.executeCommand(
         'workbench.action.chat.inspectChatModel', 'local-acp-validate-model', modelId, endpoint, 'list');
       if (!Array.isArray(options)) return undefined;
       if (!options.some(option => option.value === modelId)) throw Error('The configured local model is unavailable.');
-      return [
+      const config = [
         { id: 'model', category: 'model', name: 'Model', type: 'select', currentValue: modelId, options },
         { id: 'mode', category: 'mode', name: 'Mode', type: 'select', currentValue: 'agent', options: [
           { value: 'agent', name: 'Agent' }, { value: 'ask', name: 'Ask' }, { value: 'edit', name: 'Edit' },
@@ -171,6 +174,28 @@ async function createBackend({ modelId, endpoint, enableBbMcp }) {
           { value: 'link', name: 'Link to file' }, { value: 'contents', name: 'Include text contents' },
         ] }] : []),
       ];
+      if (!sessionId) return config;
+      await writingPreferences;
+      const saved = workspaceState.get(preferenceKey, {})[sessionKey(sessionId)];
+      return config.map(option => {
+        const value = saved?.[option.id];
+        return option.options.some(item => item.value === value)
+          ? { ...option, currentValue: value }
+          : option;
+      });
+    },
+    async saveConfigOption(sessionId, optionId, value) {
+      const write = writingPreferences.then(async () => {
+        const key = sessionKey(sessionId);
+        const saved = { ...workspaceState.get(preferenceKey, {}) };
+        const next = { ...saved[key], [optionId]: value };
+        delete saved[key];
+        saved[key] = next;
+        const entries = Object.entries(saved);
+        await workspaceState.update(preferenceKey, Object.fromEntries(entries.slice(-512)));
+      });
+      writingPreferences = write.catch(() => {});
+      await write;
     },
     async create(workspace) {
       if (workspace !== cwd) throw Error('Workspace does not match this VS Code window.');
@@ -282,6 +307,7 @@ function activate(context) {
       const { beginDiagnostic } = await import(pathToFileURL(path.join(root, 'dist/acp-agent/diagnostics.js')).href);
       started = beginDiagnostic(write, 'vscode', 'bridge/start');
       const settings = {
+        workspaceState: context.workspaceState,
         relay: process.env.LOCAL_ACP_RELAY, pipe: process.env.LOCAL_ACP_PIPE_NAME,
         modelId: process.env.LOCAL_ACP_MODEL_ID, endpoint: process.env.LOCAL_ACP_ENDPOINT,
         enableBbMcp: process.env.LOCAL_ACP_ENABLE_BB_MCP === '1',
