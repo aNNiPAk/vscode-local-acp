@@ -1,21 +1,61 @@
 const vscode = require('vscode');
-const { realpath, stat } = require('node:fs/promises');
+const { open, realpath, stat } = require('node:fs/promises');
 const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const { randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 
-async function promptContext(content, roots) {
+const maxAttachmentBytes = 256 * 1024;
+
+async function readTextAttachment(file, start, end) {
+  const handle = await open(file, 'r');
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size > maxAttachmentBytes) {
+      throw Error('Text attachments require a regular file no larger than 256 KiB.');
+    }
+    const buffer = Buffer.alloc(info.size + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
+      if (!bytesRead) break;
+      length += bytesRead;
+    }
+    const after = await handle.stat();
+    if (length !== info.size || after.size !== info.size || after.mtimeMs !== info.mtimeMs) {
+      throw Error('The attached file changed while being read. Try again.');
+    }
+    const data = buffer.subarray(0, length);
+    if (data.includes(0)) throw Error('Binary files cannot be attached as text.');
+    let text;
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(data);
+    } catch {
+      throw Error('The selected file is not valid UTF-8. Attach it as a link instead.');
+    }
+    if (start === undefined) return text;
+    const lines = text.split(/(?<=\n)|(?<=\r)(?!\n)/);
+    if (end > lines.length) throw Error('The attachment line range exceeds the file length.');
+    return lines.slice(start - 1, end).join('');
+  } finally {
+    await handle.close();
+  }
+}
+
+async function promptContext(content, roots, includeFileContents) {
   const attachments = content.filter(part => part.type !== 'text');
   if (attachments.length > 32) throw Error('A prompt can attach at most 32 items.');
   let bytes = 0;
+  const textAttachment = (name, text) => {
+    bytes += Buffer.byteLength(text, 'utf8');
+    if (bytes > maxAttachmentBytes) throw Error('Embedded text exceeds 256 KiB per prompt.');
+    return { kind: 'text', name: name.slice(0, 120), text };
+  };
   return Promise.all(attachments.map(async part => {
     if (part.type === 'resource' && typeof part.resource?.text === 'string') {
       const { uri, text } = part.resource;
-      bytes += Buffer.byteLength(text, 'utf8');
-      if (bytes > 256 * 1024) throw Error('Embedded text exceeds 256 KiB per prompt.');
       const name = new URL(uri).pathname.split('/').filter(Boolean).at(-1) || 'Attached text';
-      return { kind: 'text', name: name.slice(0, 120), text };
+      return textAttachment(name, text);
     }
     if (part.type !== 'resource_link') throw Error('Unsupported attachment type.');
     const { uri } = part;
@@ -38,6 +78,10 @@ async function promptContext(content, roots) {
     const info = await stat(file);
     if (info.isDirectory() && !range) return { kind: 'directory', uri: pathToFileURL(file).href };
     if (!info.isFile()) throw Error('Expected a file, or a folder without a line range.');
+    if (includeFileContents) {
+      const name = path.basename(file) + (range ? `:${start}-${end}` : '');
+      return textAttachment(name, await readTextAttachment(file, start, end));
+    }
     return { kind: 'file', uri: pathToFileURL(file).href, start, end };
   }));
 }
@@ -123,6 +167,9 @@ async function createBackend({ modelId, endpoint, enableBbMcp }) {
         { id: 'mode', category: 'mode', name: 'Mode', type: 'select', currentValue: 'agent', options: [
           { value: 'agent', name: 'Agent' }, { value: 'ask', name: 'Ask' }, { value: 'edit', name: 'Edit' },
         ] },
+        ...(embeddedContext ? [{ id: 'file-attachments', name: 'File attachments', type: 'select', currentValue: 'link', options: [
+          { value: 'link', name: 'Link to file' }, { value: 'contents', name: 'Include text contents' },
+        ] }] : []),
       ];
     },
     async create(workspace) {
@@ -145,7 +192,7 @@ async function createBackend({ modelId, endpoint, enableBbMcp }) {
       const previousText = new Map();
       const previousTools = new Map();
       try {
-        const files = await promptContext(content, roots);
+        const files = await promptContext(content, roots, selection?.get('file-attachments') === 'contents');
         if (signal.aborted) return 'cancelled';
         const operation = files.some(item => item.kind !== 'file') ? 'submit-with-context' : files.length ? 'submit-with-files' : 'submit';
         if (operation === 'submit-with-context' && !embeddedContext) throw Error('This editor build does not support folder or text attachments.');
