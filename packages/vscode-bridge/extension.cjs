@@ -174,7 +174,7 @@ async function createBackend({ modelId, endpoint, enableBbMcp, workspaceState })
           { value: 'link', name: 'Link to file' }, { value: 'contents', name: 'Include text contents' },
         ] }] : []),
       ];
-      if (!sessionId) return config;
+      if (!sessionId || !workspaceState) return config;
       await writingPreferences;
       const saved = workspaceState.get(preferenceKey, {})[sessionKey(sessionId)];
       return config.map(option => {
@@ -185,6 +185,7 @@ async function createBackend({ modelId, endpoint, enableBbMcp, workspaceState })
       });
     },
     async saveConfigOption(sessionId, optionId, value) {
+      if (!workspaceState) return;
       const write = writingPreferences.then(async () => {
         const key = sessionKey(sessionId);
         const saved = { ...workspaceState.get(preferenceKey, {}) };
