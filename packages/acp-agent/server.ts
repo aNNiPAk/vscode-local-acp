@@ -1,0 +1,148 @@
+import { realpath, stat } from 'node:fs/promises';
+import { isAbsolute } from 'node:path';
+import { Readable, Writable } from 'node:stream';
+import {
+  AgentSideConnection, ndJsonStream, PROTOCOL_VERSION, RequestError,
+  type ContentBlock, type ListSessionsRequest, type ListSessionsResponse, type LoadSessionRequest, type McpServer,
+  type SessionUpdate, type StopReason,
+} from '@agentclientprotocol/sdk';
+import { traceRequest, type DiagnosticSink } from './diagnostics.js';
+
+/** A connection-bound editor backend owns its sessions and executes their turns. */
+export interface EditorBackend {
+  create(workspace: string): Promise<string>;
+  catalog?: {
+    list(workspace: string, cursor?: string): Promise<ListSessionsResponse>;
+    history?(workspace: string, sessionId: string, offset: number): Promise<Record<string, unknown> | undefined>;
+    /** Validate workspace and identity before yielding any historical events. */
+    open(workspace: string, sessionId: string, signal: AbortSignal):
+      Promise<AsyncIterable<SessionUpdate> | undefined>;
+  };
+  prompt(sessionId: string, content: ContentBlock[], signal: AbortSignal,
+    publish: (update: SessionUpdate) => Promise<void>): Promise<StopReason>;
+}
+
+async function canonicalWorkspace(cwd: string | null | undefined) {
+  if (!cwd || !isAbsolute(cwd)) {
+    throw RequestError.invalidParams(undefined, 'Expected absolute workspace path');
+  }
+  const workspace = await realpath(cwd).catch(() => undefined);
+  const info = workspace && await stat(workspace).catch(() => undefined);
+  if (!workspace || !info || !info.isDirectory()) {
+    throw RequestError.invalidParams(undefined, 'Workspace directory unavailable');
+  }
+  return workspace;
+}
+
+function checkSessionResources(servers: readonly McpServer[], directories?: readonly string[]) {
+  if (!servers.length && !directories?.length) return undefined;
+  const [bridge] = servers;
+  // BB attaches its own dynamic-tool descriptor to ordinary threads. Local Harness owns its tools.
+  if (!directories?.length && servers.length === 1 && bridge.name === 'bb-bridge' && 'command' in bridge) {
+    return { bbDynamicToolsImported: false };
+  }
+  throw RequestError.invalidParams(undefined, 'External MCP servers and additional directories are unsupported');
+}
+
+export function serve(backend: EditorBackend, input: Readable, output: Writable,
+  diagnostics?: { write: DiagnosticSink; debug?: boolean }) {
+  const sessions = new Set<string>();
+  const active = new Map<string, AbortController>();
+  const catalog = backend.catalog;
+  const debugLog = diagnostics?.debug ? diagnostics.write : undefined;
+  let initialized = false;
+  function requireHandshake() {
+    if (!initialized) throw RequestError.invalidRequest(undefined, 'Initialize first');
+  }
+  const connection = new AgentSideConnection(client => ({
+    initialize: params => traceRequest(diagnostics?.write, 'initialize', async () => {
+      if (params.protocolVersion !== PROTOCOL_VERSION) {
+        throw RequestError.unsupportedProtocolVersion(params.protocolVersion, [PROTOCOL_VERSION]);
+      }
+      initialized = true;
+      return {
+        protocolVersion: PROTOCOL_VERSION,
+        agentCapabilities: catalog ? { loadSession: true, sessionCapabilities: { list: {} } } : {},
+        authMethods: [],
+      };
+    }),
+    async authenticate() { throw RequestError.methodNotFound('authenticate'); },
+    extMethod: (method, params) => traceRequest(debugLog, 'history', async () => {
+      requireHandshake();
+      if (method !== '_vscode_local_acp/history' || !catalog?.history) throw RequestError.methodNotFound(method);
+      const { cwd, sessionId, offset } = params;
+      if (typeof cwd !== 'string' || typeof sessionId !== 'string' || !sessionId ||
+          typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) {
+        throw RequestError.invalidParams();
+      }
+      const page = await catalog.history(await canonicalWorkspace(cwd), sessionId, offset);
+      if (!page) throw RequestError.resourceNotFound();
+      return page;
+    }),
+    newSession: ({ cwd, mcpServers, additionalDirectories }) => traceRequest(diagnostics?.write, 'session/new', async () => {
+      requireHandshake();
+      const _meta = checkSessionResources(mcpServers, additionalDirectories);
+      const workspace = await canonicalWorkspace(cwd);
+      const sessionId = await backend.create(workspace);
+      if (!sessionId || sessions.has(sessionId) || active.has(sessionId)) {
+        throw RequestError.internalError(undefined, 'Invalid new session identity');
+      }
+      sessions.add(sessionId);
+      return { sessionId, ...(_meta && { _meta }) };
+    }, undefined, result => ({ sessionId: result.sessionId })),
+    ...(catalog && {
+      listSessions: ({ cwd, cursor }: ListSessionsRequest) => traceRequest(debugLog, 'session/list', async () => {
+        requireHandshake();
+        const workspace = await canonicalWorkspace(cwd);
+        const page = await catalog.list(workspace, cursor ?? undefined);
+        if (page.sessions.some(session => session.cwd !== workspace)) {
+          throw RequestError.internalError(undefined, 'Catalog returned a different workspace');
+        }
+        return page;
+      }),
+      loadSession: ({ cwd, sessionId, mcpServers, additionalDirectories }: LoadSessionRequest) => traceRequest(diagnostics?.write, 'session/load', async () => {
+        requireHandshake();
+        const _meta = checkSessionResources(mcpServers, additionalDirectories);
+        if (!sessionId || active.has(sessionId) || sessions.has(sessionId)) {
+          throw RequestError.invalidRequest(undefined, 'Session is already open or loading, or its ID is empty');
+        }
+        const controller = new AbortController();
+        active.set(sessionId, controller);
+        try {
+          const workspace = await canonicalWorkspace(cwd);
+          const history = await catalog.open(workspace, sessionId, controller.signal);
+          if (!history) throw RequestError.resourceNotFound();
+          for await (const update of history) {
+            if (controller.signal.aborted) throw RequestError.requestCancelled();
+            await client.sessionUpdate({ sessionId, update });
+          }
+          if (controller.signal.aborted) throw RequestError.requestCancelled();
+          sessions.add(sessionId);
+          return _meta ? { _meta } : {};
+        } finally {
+          active.delete(sessionId);
+        }
+      }, undefined, () => ({ sessionId })),
+    }),
+    prompt: ({ sessionId, prompt }) => traceRequest(diagnostics?.write, 'session/prompt', async () => {
+      requireHandshake();
+      if (!sessions.has(sessionId)) throw RequestError.resourceNotFound();
+      if (active.has(sessionId)) throw RequestError.invalidRequest(undefined, 'Turn in progress');
+      if (prompt.some(part => part.type !== 'text')) throw RequestError.invalidParams(undefined, 'Expected text');
+      const controller = new AbortController();
+      active.set(sessionId, controller);
+      try {
+        const stopReason = await backend.prompt(sessionId, prompt, controller.signal,
+          update => client.sessionUpdate({ sessionId, update }));
+        return { stopReason };
+      } finally {
+        active.delete(sessionId);
+      }
+    }, sessions.has(sessionId) ? sessionId : undefined, result => ({ cancelled: result.stopReason === 'cancelled' })),
+    async cancel({ sessionId }) { active.get(sessionId)?.abort(); },
+  }), ndJsonStream(Writable.toWeb(output), Readable.toWeb(input)));
+  void connection.closed.then(() => {
+    for (const turn of active.values()) turn.abort();
+  });
+  return connection;
+}

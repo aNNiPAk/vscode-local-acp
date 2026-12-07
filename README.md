@@ -1,0 +1,23 @@
+# Local ACP for VS Code
+
+Local ACP connects an Agent Client Protocol client, such as BB, to a local VS Code chat on Windows. The bridge uses a Windows named pipe and sends replies through the model configured in VS Code.
+
+## Supported source build
+
+- VS Code 1.150.0, upstream commit `8d578c35358882e1372cc5bd96e1c3e4fdc28525`
+- Windows x64, PowerShell 7, Node.js 24.22.3 or newer 24.x, pnpm 12.16.0
+- Python and Visual Studio C++ tools with Windows SDK
+
+From the Local ACP checkout, run `npm ci`, `npm run build` and `dotnet build packages/windows-pipe/WindowsPipe.csproj`. Use .NET 10 SDK.
+
+Put a separate VS Code checkout at the supported commit in a short path such as `D:\v150`. Use `scripts/build-editor-windows.ps1 -SourceRoot D:\v150` to apply the TypeScript patch and build the editor. Add `-PrepareOnly` to apply the patch without building. For Visual Studio or an SDK installed outside the default locations, configure `vs2026_install` and make the SDK's x64 `signtool.exe` available on PATH. The upstream packager may also require its SDK lookup to point at the actual installation directory.
+
+The alternative installer `scripts/prepare-insiders-1.150.ps1` prepares a separate copy of the exact supported Insiders build.
+
+## Run
+
+Configure the model in a dedicated VS Code profile. For BB, run `scripts/install-windows.ps1` first and keep the returned pipe name. Run `scripts/start-windows.ps1` with the built editor, workspace, profile root, pipe name, model ID and full chat completions endpoint. Keep tool auto-approval disabled and use **Local ACP: Start Bridge** in VS Code.
+
+## Maintenance
+
+When updating VS Code, port `patches/vscode-insiders-1.150/local-acp-source.patch` to the new upstream commit. Check the Workbench chat and Copilot Chat changes, build Windows x64, then confirm that a BB reply reaches the original VS Code chat and uses the configured local model. Record the upstream commit for each release.

@@ -1,0 +1,16 @@
+{
+  "name": "vscode-local-acp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.14.0" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test tests/stdio.test.mjs tests/ipc.test.mjs tests/tool-updates.test.mjs",
+    "test:bb-config": "node --test tests/bb-config.test.mjs",
+    "test:windows-pipe": "npm run build && dotnet build packages/windows-pipe/WindowsPipe.csproj && node --test tests/windows-pipe.test.mjs"
+  },
+  "dependencies": { "@agentclientprotocol/sdk": "1.9.0" },
+  "devDependencies": { "@types/node": "22.15.30", "typescript": "5.8.3" }
+}

@@ -1,0 +1,7 @@
+node_modules/
+dist/
+packages/windows-pipe/bin/
+packages/windows-pipe/obj/
+__pycache__/
+*.py[cod]
+*.log
