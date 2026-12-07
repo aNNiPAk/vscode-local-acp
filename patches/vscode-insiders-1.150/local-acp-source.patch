@@ -27,7 +27,7 @@ index 4af9082a..56f08af4 100644
  			resp.status,
  			resp.statusText,
 diff --git a/src/vs/workbench/contrib/chat/browser/actions/chatDeveloperActions.ts b/src/vs/workbench/contrib/chat/browser/actions/chatDeveloperActions.ts
-index 1de28213..b738510a 100644
+index 1de28213..0ad4fad2 100644
 --- a/src/vs/workbench/contrib/chat/browser/actions/chatDeveloperActions.ts
 +++ b/src/vs/workbench/contrib/chat/browser/actions/chatDeveloperActions.ts
 @@ -3,8 +3,10 @@
@@ -41,7 +41,7 @@ index 1de28213..b738510a 100644
  import { getErrorMessage } from '../../../../../base/common/errors.js';
  import { isUriComponents, URI } from '../../../../../base/common/uri.js';
  import { ServicesAccessor } from '../../../../../editor/browser/editorExtensions.js';
-@@ -15,8 +17,10 @@ import { IInstantiationService } from '../../../../../platform/instantiation/com
+@@ -15,8 +17,11 @@ import { IInstantiationService } from '../../../../../platform/instantiation/com
  import { IEditorService } from '../../../../services/editor/common/editorService.js';
  import { IAgentSessionsService } from '../agentSessions/agentSessionsService.js';
  import { ChatContextKeys } from '../../common/actions/chatContextKeys.js';
@@ -49,12 +49,13 @@ index 1de28213..b738510a 100644
 -import { IChatWidgetService } from '../chat.js';
 +import { ChatAgentLocation, ChatModeKind, ChatPermissionLevel } from '../../common/constants.js';
 +import { IChatRequestModel, IChatResponseModel, Response } from '../../common/model/chatModel.js';
++import { toPasteVariableEntry } from '../../common/attachments/chatVariableEntries.js';
 +import { convertLegacyChatSessionTiming, IChatService, IChatToolInvocation, ToolConfirmKind } from '../../common/chatService/chatService.js';
 +import { ChatViewPaneTarget, IChatWidgetService } from '../chat.js';
  import { IStorageService, StorageScope } from '../../../../../platform/storage/common/storage.js';
  import { AUTOPILOT_DONT_SHOW_AGAIN_KEY, AUTO_APPROVE_DONT_SHOW_AGAIN_KEY } from '../../common/chatPermissionStorageKeys.js';
  import { resetShownWarnings } from '../../common/chatPermissionWarnings.js';
-@@ -27,9 +31,12 @@ import { type AgentSandboxCertificateOperation, COPILOT_CLI_AGENT_PROVIDER_ID }
+@@ -27,9 +32,12 @@ import { type AgentSandboxCertificateOperation, COPILOT_CLI_AGENT_PROVIDER_ID }
  import { AGENT_HOST_ENABLED_CONTEXT_KEY } from '../../../../../platform/agentHost/common/agentHostEnablementService.js';
  import { StateComponents } from '../../../../../platform/agentHost/common/state/sessionState.js';
  import { IDialogService } from '../../../../../platform/dialogs/common/dialogs.js';
@@ -67,7 +68,7 @@ index 1de28213..b738510a 100644
  import { IWorkbenchEnvironmentService } from '../../../../services/environment/common/environmentService.js';
  
  function uriReplacer(_key: string, value: unknown): unknown {
-@@ -312,6 +319,520 @@ class LogChatIndexAction extends Action2 {
+@@ -312,6 +320,536 @@ class LogChatIndexAction extends Action2 {
  	}
  }
  
@@ -243,7 +244,8 @@ index 1de28213..b738510a 100644
 +			cancelled: response.isCanceled, failed: !!response.result?.errorDetails,
 +		};
 +	}
-+	if ((operation !== 'submit' && operation !== 'submit-with-files') || typeof text !== 'string' || typeof modelId !== 'string' ||
++	const hasContext = operation === 'submit-with-files' || operation === 'submit-with-context';
++	if ((operation !== 'submit' && !hasContext) || typeof text !== 'string' || typeof modelId !== 'string' ||
 +		typeof endpoint !== 'string' || !text.trim() || /^\s*[@/]/.test(text) ||
 +		(mode !== ChatModeKind.Agent && mode !== ChatModeKind.Ask && mode !== ChatModeKind.Edit)) {
 +		throw new Error('Expected a plain chat prompt and a configured local model.');
@@ -259,13 +261,28 @@ index 1de28213..b738510a 100644
 +	if (model.requestInProgress.get() || model.getRequests().some(belongsToTurn)) {
 +		throw new Error('The Local Harness session already has a pending or duplicate turn.');
 +	}
-+	if (operation === 'submit-with-files' && (!Array.isArray(files) || !files.length || files.length > 32)) {
++	if (hasContext && (!Array.isArray(files) || !files.length || files.length > 32)) {
 +		throw new Error('Expected up to 32 attachments.');
 +	}
-+	const attachedContext = operation === 'submit-with-files' && Array.isArray(files) ? files.map(file => {
++	let embeddedBytes = 0;
++	const attachedContext = hasContext && Array.isArray(files) ? files.map(file => {
++		if (operation === 'submit-with-context' && file?.kind === 'text') {
++			if (typeof file.name !== 'string' || !file.name || file.name.length > 120 || typeof file.text !== 'string') {
++				throw new Error('Invalid text attachment.');
++			}
++			embeddedBytes += new TextEncoder().encode(file.text).length;
++			if (embeddedBytes > 256 * 1024) {
++				throw new Error('Embedded text exceeds 256 KiB per prompt.');
++			}
++			return toPasteVariableEntry(file.name, file.text);
++		}
 +		const uri = URI.parse(typeof file?.uri === 'string' ? file.uri : '');
 +		if (uri.scheme !== 'file' || uri.authority || uri.query || uri.fragment || !context.isInsideWorkspace(uri)) {
 +			throw new Error('Expected a local workspace file.');
++		}
++		const name = uri.path.split('/').filter(Boolean).pop() || uri.path;
++		if (operation === 'submit-with-context' && file.kind === 'directory') {
++			return { kind: 'directory' as const, id: uri.toString(), name, value: uri };
 +		}
 +		const { start, end } = file;
 +		if (start !== undefined || end !== undefined) {
@@ -276,7 +293,7 @@ index 1de28213..b738510a 100644
 +		const value = start === undefined ? uri : {
 +			uri, range: { startLineNumber: start, startColumn: 1, endLineNumber: end + 1, endColumn: 1 },
 +		};
-+		return { kind: 'file' as const, id: `${uri.toString()}#${start ?? ''}:${end ?? ''}`, name: uri.path.split('/').pop() || uri.path, value };
++		return { kind: 'file' as const, id: `${uri.toString()}#${start ?? ''}:${end ?? ''}`, name, value };
 +	}) : undefined;
 +	widget.input.setChatMode(mode, true, true);
 +	const result = await chat.sendRequest(resource, text, {
@@ -588,7 +605,7 @@ index 1de28213..b738510a 100644
  class InspectChatModelAction extends Action2 {
  	static readonly ID = 'workbench.action.chat.inspectChatModel';
  
-@@ -326,7 +847,29 @@ class InspectChatModelAction extends Action2 {
+@@ -326,7 +864,32 @@ class InspectChatModelAction extends Action2 {
  		});
  	}
  
@@ -598,6 +615,9 @@ index 1de28213..b738510a 100644
 +			return runLocalACP(accessor, args.slice(1));
 +		}
 +		if (args[0] === 'local-acp-validate-model' && typeof args[1] === 'string' && typeof args[2] === 'string') {
++			if (args[3] === 'context-v2') {
++				return (await validateLocalACPModel(accessor, args[1], args[2])) !== undefined;
++			}
 +			if (args[3] === 'list') {
 +				return listLocalACPModels(accessor, args[2]);
 +			}
@@ -619,7 +639,7 @@ index 1de28213..b738510a 100644
  		const chatWidgetService = accessor.get(IChatWidgetService);
  		const editorService = accessor.get(IEditorService);
  		const widget = chatWidgetService.lastFocusedWidget;
-@@ -363,6 +906,7 @@ class InspectChatModelAction extends Action2 {
+@@ -363,6 +926,7 @@ class InspectChatModelAction extends Action2 {
  				pinned: true
  			}
  		});

@@ -11,6 +11,7 @@ import { traceRequest, type DiagnosticSink } from './diagnostics.js';
 /** A connection-bound editor backend owns its sessions and executes their turns. */
 export interface EditorBackend {
   create(workspace: string): Promise<string>;
+  embeddedContext?: boolean;
   configOptions?(): Promise<SelectOption[] | undefined>;
   catalog?: {
     list(workspace: string, cursor?: string): Promise<ListSessionsResponse>;
@@ -65,7 +66,10 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
       initialized = true;
       return {
         protocolVersion: PROTOCOL_VERSION,
-        agentCapabilities: catalog ? { loadSession: true, sessionCapabilities: { list: {} } } : {},
+        agentCapabilities: {
+          ...(catalog && { loadSession: true, sessionCapabilities: { list: {} } }),
+          ...(backend.embeddedContext && { promptCapabilities: { embeddedContext: true } }),
+        },
         authMethods: [],
       };
     }),
@@ -147,8 +151,9 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
       if (!sessions.has(sessionId)) throw RequestError.resourceNotFound();
       if (active.has(sessionId)) throw RequestError.invalidRequest(undefined, 'Turn in progress');
       if (!prompt.some(part => part.type === 'text' && part.text.trim()) ||
-          prompt.some(part => part.type !== 'text' && part.type !== 'resource_link')) {
-        throw RequestError.invalidParams(undefined, 'Expected text with optional local file links');
+          prompt.some(part => part.type !== 'text' && part.type !== 'resource_link' &&
+            !(backend.embeddedContext && part.type === 'resource' && 'text' in part.resource))) {
+        throw RequestError.invalidParams(undefined, 'Expected text with supported workspace links or embedded text');
       }
       const controller = new AbortController();
       active.set(sessionId, controller);

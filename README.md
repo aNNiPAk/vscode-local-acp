@@ -20,7 +20,9 @@ Configure the model in a dedicated VS Code profile. For BB, run `scripts/install
 
 ## Maintenance
 
-The 1.150 TypeScript patch accepts ACP `resource_link` blocks alongside a text prompt. Attachments must resolve to files in the current workspace. Use a file URI with `#L10` or `#L10-L20` for line references. This feature requires an editor built with the updated source patch.
+The 1.150 TypeScript patch accepts ACP `resource_link` blocks alongside a text prompt. Local links must resolve inside the current workspace. Use a file URI with `#L10` or `#L10-L20` for line references. This feature requires an editor built with the updated source patch.
+
+A link that resolves to a folder inside the workspace becomes a native VS Code folder attachment. The bridge does not recurse through the folder. The client must be able to send the folder as an ACP resource link. A text ACP `resource` becomes a separate pasted-text attachment in VS Code. This requires the client to send embedded context. Limits are 32 attachments and 256 KiB of embedded text per prompt.
 
 On that source build, the agent advertises `model` and `mode` session options. The available models come from VS Code's Custom Endpoint provider and must match the endpoint supplied when starting the bridge. The built-in modes are Agent, Ask and Edit. In Agent mode the chat uses the current VS Code tool selection, including MCP tools enabled there. ACP clients can change the options between turns. Each newly opened ACP session starts with the launch model and Agent mode.
 

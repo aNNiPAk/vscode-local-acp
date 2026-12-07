@@ -5,10 +5,20 @@ const { fileURLToPath, pathToFileURL } = require('node:url');
 const { randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 
-async function fileContext(content, cwd) {
-  const links = content.filter(part => part.type === 'resource_link');
-  if (links.length > 32) throw Error('A prompt can attach at most 32 file links.');
-  return Promise.all(links.map(async ({ uri }) => {
+async function promptContext(content, cwd) {
+  const attachments = content.filter(part => part.type !== 'text');
+  if (attachments.length > 32) throw Error('A prompt can attach at most 32 items.');
+  let bytes = 0;
+  return Promise.all(attachments.map(async part => {
+    if (part.type === 'resource' && typeof part.resource?.text === 'string') {
+      const { uri, text } = part.resource;
+      bytes += Buffer.byteLength(text, 'utf8');
+      if (bytes > 256 * 1024) throw Error('Embedded text exceeds 256 KiB per prompt.');
+      const name = new URL(uri).pathname.split('/').filter(Boolean).at(-1) || 'Attached text';
+      return { kind: 'text', name: name.slice(0, 120), text };
+    }
+    if (part.type !== 'resource_link') throw Error('Unsupported attachment type.');
+    const { uri } = part;
     const url = new URL(uri);
     if (url.protocol !== 'file:' || url.host || url.search) throw Error('Expected a local workspace file link.');
     const range = url.hash && /^#L([1-9]\d*)(?:-L([1-9]\d*))?$/.exec(url.hash);
@@ -21,11 +31,13 @@ async function fileContext(content, cwd) {
     url.hash = '';
     const file = await realpath(fileURLToPath(url));
     const relative = path.relative(cwd, file);
-    if (!relative || relative === '..' || relative.startsWith('..' + path.sep) ||
-        path.isAbsolute(relative) || !(await stat(file)).isFile()) {
-      throw Error('File links must point to a file inside the current workspace.');
+    if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+      throw Error('Links must point inside the current workspace.');
     }
-    return { uri: pathToFileURL(file).href, start, end };
+    const info = await stat(file);
+    if (info.isDirectory() && !range) return { kind: 'directory', uri: pathToFileURL(file).href };
+    if (!info.isFile()) throw Error('Expected a file, or a folder without a line range.');
+    return { kind: 'file', uri: pathToFileURL(file).href, start, end };
   }));
 }
 
@@ -39,11 +51,14 @@ async function createBackend({ modelId, endpoint }) {
   const root = path.resolve(__dirname, '../..');
   const { createWorkspaceCatalog } = await import(pathToFileURL(path.join(root, 'dist/vscode-bridge/catalog.js')).href);
   const { liveResponseUpdates } = await import(pathToFileURL(path.join(root, 'dist/vscode-bridge/tool-updates.js')).href);
+  const embeddedContext = await vscode.commands.executeCommand(
+    'workbench.action.chat.inspectChatModel', 'local-acp-validate-model', modelId, endpoint, 'context-v2') === true;
   const command = (operation, id, turn, text, files, selectedModel = modelId, mode) => vscode.commands.executeCommand(
     'workbench.action.chat.inspectChatModel', 'local-acp-session',
     operation, folder.toString(), id, turn, text, selectedModel, endpoint, files, mode);
   const pending = new Set();
   return {
+    embeddedContext,
     async configOptions() {
       const options = await vscode.commands.executeCommand(
         'workbench.action.chat.inspectChatModel', 'local-acp-validate-model', modelId, endpoint, 'list');
@@ -73,9 +88,11 @@ async function createBackend({ modelId, endpoint }) {
       const previousText = new Map();
       const previousTools = new Map();
       try {
-        const files = await fileContext(content, cwd);
+        const files = await promptContext(content, cwd);
         if (signal.aborted) return 'cancelled';
-        const requestId = await command(files.length ? 'submit-with-files' : 'submit', sessionId, turn, text, files,
+        const operation = files.some(item => item.kind !== 'file') ? 'submit-with-context' : files.length ? 'submit-with-files' : 'submit';
+        if (operation === 'submit-with-context' && !embeddedContext) throw Error('This editor build does not support folder or text attachments.');
+        const requestId = await command(operation, sessionId, turn, text, files,
           selection?.get('model'), selection?.get('mode'));
         if (typeof requestId !== 'string' || !requestId) throw Error('Local Harness did not return a request ID.');
         await publish({
