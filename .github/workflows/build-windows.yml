@@ -10,7 +10,7 @@ on:
       build_editor:
         description: Build the compatible Code - OSS editor as a separate archive
         type: boolean
-        default: true
+        default: false
       release_tag:
         description: Existing vX.Y.Z tag to build and publish (optional)
         type: string
@@ -53,7 +53,7 @@ jobs:
           if-no-files-found: error
 
   editor:
-    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && (inputs.build_editor || inputs.release_tag != ''))
+    if: github.event_name == 'workflow_dispatch' && inputs.build_editor && inputs.release_tag == ''
     runs-on: windows-2025
     timeout-minutes: 120
     steps:
@@ -107,7 +107,7 @@ jobs:
 
   release:
     if: (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
-    needs: [bridge, editor]
+    needs: bridge
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -115,9 +115,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: local-acp-*
+          name: local-acp-windows-x64
           path: release
-          merge-multiple: true
       - name: Verify and publish release assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -127,11 +126,10 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
-          sha256sum --check local-acp-windows-x64.zip.sha256 local-acp-editor-win32-x64.zip.sha256
+          sha256sum --check local-acp-windows-x64.zip.sha256
           if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
             echo "Release already exists for $RELEASE_TAG"
             exit 0
           fi
           gh release create "$RELEASE_TAG" --verify-tag --generate-notes --title "Local ACP $RELEASE_TAG" \
-            local-acp-windows-x64.zip local-acp-windows-x64.zip.sha256 \
-            local-acp-editor-win32-x64.zip local-acp-editor-win32-x64.zip.sha256
+            local-acp-windows-x64.zip local-acp-windows-x64.zip.sha256

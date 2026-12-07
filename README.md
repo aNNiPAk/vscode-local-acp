@@ -26,15 +26,15 @@ The BB catalog can copy a link to the original VS Code chat. Open it in a compat
 
 ## Windows artifacts
 
-Public builds are available under [Releases](https://github.com/aNNiPAk/vscode-local-acp/releases). Each release includes the bridge and matching Code - OSS editor as separate Windows x64 ZIP files with SHA-256 checksums.
+Public builds are available under [Releases](https://github.com/aNNiPAk/vscode-local-acp/releases). Each release includes the Windows x64 Local ACP bridge ZIP and its SHA-256 checksum.
 
-The **Build Local ACP for Windows** workflow publishes `local-acp-windows-x64.zip` for changes to `main` and pull requests. In **Actions → Build Local ACP for Windows → Run workflow**, enable **build_editor** to also build the matching Code - OSS archive from the pinned fork. Each archive has a SHA-256 file. The bridge's `build-info.json` records both commits.
+The **Build Local ACP for Windows** workflow publishes `local-acp-windows-x64.zip` for changes to `main` and pull requests. In **Actions → Build Local ACP for Windows → Run workflow**, enable **build_editor** and leave **release_tag** empty to build the matching Code - OSS archive separately from the pinned fork. The bridge's `build-info.json` records both commits.
 
-Unpack the bridge and editor archives into separate folders. The bridge includes its Node dependencies and Windows relay. Use the existing x64 Node.js installation on the destination PC. Launch it with the bridge archive's `scripts/start-windows.ps1 -Editor '<path to Code - OSS.exe>'` plus the workspace, profile, model, endpoint and pipe arguments described above. Register the bridge from its intended permanent directory. For an existing BB registration, extract an update to a staging directory and copy the bridge files into the original bridge directory after stopping it, so BB's configured paths stay valid.
+Unpack the bridge archive and use an existing compatible editor build. The bridge includes its Node dependencies and Windows relay. Use the existing x64 Node.js installation on the destination PC. Launch it with the bridge archive's `scripts/start-windows.ps1 -Editor '<path to Code - OSS.exe>'` plus the workspace, profile, model, endpoint and pipe arguments described above. Register the bridge from its intended permanent directory. For an existing BB registration, extract an update to a staging directory and copy the bridge files into the original bridge directory after stopping it, so BB's configured paths stay valid.
 
 To package the bridge on your own PC, run `scripts/package-bridge-windows.ps1 -OutputDirectory D:\acp-artifacts` with Node.js, npm and the .NET 10 SDK.
 
-To publish a release, tag a verified commit on `main` and push the tag. The workflow publishes the release after both builds and their checksum checks pass:
+To publish a release, tag a verified commit on `main` and push the tag. The workflow publishes the release after the bridge build and checksum check pass:
 
 ```powershell
 git tag -a v0.1.0 -m 'Local ACP v0.1.0'
