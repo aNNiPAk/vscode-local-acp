@@ -4,7 +4,7 @@ import { Readable, Writable } from 'node:stream';
 import {
   AgentSideConnection, ndJsonStream, PROTOCOL_VERSION, RequestError,
   type ContentBlock, type ListSessionsRequest, type ListSessionsResponse, type LoadSessionRequest, type McpServer,
-  type SessionConfigOption, type SessionConfigSelectOption, type SessionUpdate, type StopReason,
+  type AgentSideConnection as AcpConnection, type SessionConfigOption, type SessionConfigSelectOption, type SessionUpdate, type StopReason,
 } from '@agentclientprotocol/sdk';
 import { traceRequest, type DiagnosticSink } from './diagnostics.js';
 
@@ -25,7 +25,7 @@ export interface EditorBackend {
   };
   prompt(sessionId: string, content: ContentBlock[], signal: AbortSignal,
     publish: (update: SessionUpdate) => Promise<void>, selection?: ReadonlyMap<string, string>,
-    releaseMcp?: () => void): Promise<StopReason>;
+    releaseMcp?: () => void, interaction?: Pick<AcpConnection, 'createElicitation'>): Promise<StopReason>;
 }
 
 type SelectOption = Extract<SessionConfigOption, { type: 'select' }> & { options: SessionConfigSelectOption[] };
@@ -61,6 +61,7 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
   const catalog = backend.catalog;
   const debugLog = diagnostics?.debug ? diagnostics.write : undefined;
   let initialized = false;
+  let canAsk = false;
   let closed = false;
   function requireHandshake() {
     if (!initialized) throw RequestError.invalidRequest(undefined, 'Initialize first');
@@ -91,6 +92,7 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
         throw RequestError.unsupportedProtocolVersion(params.protocolVersion, [PROTOCOL_VERSION]);
       }
       initialized = true;
+      canAsk = !!params.clientCapabilities?.elicitation?.form;
       return {
         protocolVersion: PROTOCOL_VERSION,
         agentCapabilities: {
@@ -220,7 +222,9 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
         const stopReason = await backend.prompt(sessionId, prompt, controller.signal,
           update => client.sessionUpdate({ sessionId, update }),
           new Map(sessions.get(sessionId)?.map(option => [option.id, option.currentValue])),
-          mcpRegistrations.get(sessionId));
+          mcpRegistrations.get(sessionId), canAsk ? {
+            createElicitation: request => client.createElicitation(request),
+          } : undefined);
         return { stopReason };
       } finally {
         active.delete(sessionId);

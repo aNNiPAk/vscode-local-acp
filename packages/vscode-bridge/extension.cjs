@@ -204,7 +204,7 @@ async function createBackend({ modelId, endpoint, enableBbMcp, workspaceState })
     catalog: createWorkspaceCatalog(cwd, (id, offset, live) => vscode.commands.executeCommand(
       'workbench.action.chat.inspectChatModel', 'local-acp-catalog', folder.toString(), id, offset, live === true, workspaceUris),
     id => command('attach', id)),
-    async prompt(sessionId, content, signal, publish, selection, releaseMcp) {
+    async prompt(sessionId, content, signal, publish, selection, releaseMcp, interaction) {
       const text = content.filter(part => part.type === 'text').map(part => part.text).join('\n\n');
       if (signal.aborted) return 'cancelled';
       if (mcpBusy || mcpOwner !== releaseMcp) {
@@ -214,8 +214,46 @@ async function createBackend({ modelId, endpoint, enableBbMcp, workspaceState })
       pending.add(sessionId);
       const turn = randomUUID();
       let complete = false;
+      let forwarding = true;
       const previousText = new Map();
       const previousTools = new Map();
+      const offered = new Set();
+      async function forward(item) {
+        let value;
+        if (item.kind === 'permission' && interaction?.createElicitation) {
+          // A permission request can be auto-approved by BB in full-access mode.
+          const result = await interaction.createElicitation({
+            sessionId, toolCallId: item.toolCallId, mode: 'form',
+            message: item.title + '\n\n' + item.description,
+            requestedSchema: { type: 'object', required: ['decision'], properties: {
+              decision: { type: 'string', title: 'Tool approval', enum: ['allow', 'deny'],
+                enumNames: ['Allow once', 'Deny'] },
+            } },
+          });
+          if (result.action !== 'accept') return;
+          value = result.content?.decision;
+        } else if (item.kind === 'questions' && interaction?.createElicitation) {
+          const properties = Object.fromEntries(item.fields.map(field => [field.key, {
+            type: 'string',
+            title: field.title,
+            description: field.freeform && field.options
+              ? [field.description, 'Suggested answers: ' + field.options.map(option => option.label).join(', ')].filter(Boolean).join('\n')
+              : field.description,
+            ...(field.options && !field.freeform && { enum: field.options.map(option => option.value),
+              enumNames: field.options.map(option => option.label) }),
+          }]));
+          const result = await interaction.createElicitation({
+            sessionId, mode: 'form', message: item.message || 'The model has questions.',
+            requestedSchema: { type: 'object', properties,
+              required: item.fields.filter(field => field.required).map(field => field.key) },
+          });
+          if (result.action !== 'accept' && result.action !== 'decline') return;
+          value = result.action === 'accept' ? result.content : null;
+        } else return;
+        if (value !== undefined && forwarding && !signal.aborted && !complete) {
+          await command('resolve-interaction', sessionId, turn, { id: item.id, value });
+        }
+      }
       try {
         const files = await promptContext(content, roots, selection?.get('file-attachments') === 'contents');
         if (signal.aborted) return 'cancelled';
@@ -237,6 +275,12 @@ async function createBackend({ modelId, endpoint, enableBbMcp, workspaceState })
             if (signal.aborted) break;
             await publish(update);
           }
+          for (const item of response.interactions ?? []) {
+            if (signal.aborted || offered.has(item.id)) continue;
+            offered.add(item.id);
+            // VS Code keeps the original control if the ACP client cannot answer.
+            void forward(item).catch(() => {});
+          }
           if (signal.aborted) break;
           if (response.complete) {
             complete = true;
@@ -251,6 +295,7 @@ async function createBackend({ modelId, endpoint, enableBbMcp, workspaceState })
         if (signal.aborted) return 'cancelled';
         throw error;
       } finally {
+        forwarding = false;
         try {
           if (!complete) await command('cancel', sessionId, turn);
         } finally {
