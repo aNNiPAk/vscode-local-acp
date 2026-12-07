@@ -10,7 +10,9 @@ Local ACP connects an Agent Client Protocol client, such as BB, to a local VS Co
 
 From the Local ACP checkout, run `npm ci`, `npm run build` and `dotnet build packages/windows-pipe/WindowsPipe.csproj`. Use .NET 10 SDK.
 
-Put a separate VS Code checkout at the supported commit in a short path such as `D:\v150`. Use `scripts/build-editor-windows.ps1 -SourceRoot D:\v150` to apply the TypeScript patch and build the editor. Add `-PrepareOnly` to apply the patch without building. For Visual Studio or an SDK installed outside the default locations, configure `vs2026_install` and make the SDK's x64 `signtool.exe` available on PATH. The upstream packager may also require its SDK lookup to point at the actual installation directory.
+Clone Local ACP to a short path such as `D:\acp` and run `git submodule update --init --depth 1`. The `editor/` submodule points to the exact commit of the [VS Code fork](https://github.com/aNNiPAk/vscode-local-acp-core) used for the build. Run `scripts/build-editor-windows.ps1` from the Local ACP checkout. Add `-PrepareOnly` to verify the pinned source without building. For Visual Studio or an SDK installed outside the default locations, configure `vs2026_install` and make the SDK's x64 `signtool.exe` available on PATH. The upstream packager may also require its SDK lookup to point at the actual installation directory.
+
+The script also accepts `-SourceRoot` for a separate checkout at the pinned fork commit or a supported upstream commit. For the latter, it applies the corresponding compatibility patch.
 
 The alternative installer `scripts/prepare-insiders-1.150.ps1` prepares a separate copy of the exact supported Insiders build.
 
@@ -36,4 +38,4 @@ To pass BB dynamic tools into the editor, launch `start-windows.ps1` with `-Enab
 
 With the updated editor and a BB version that supports ACP forms, standard text-only tool confirmations and model questions appear in BB during the turn. Choose **Allow once** or **Deny** for a tool, or answer the form and submit it. Text questions and single-choice questions are supported. Terminal confirmations, custom approval controls, passwords, multi-select questions and forms with special validation are handled in VS Code. If a form cannot be displayed or a decision arrives after the original prompt has been resolved, the bridge leaves the editor in control.
 
-When updating VS Code, port `patches/vscode-insiders-1.150/local-acp-source.patch` to the new upstream commit. Check the Workbench chat and Copilot Chat changes, build Windows x64, then confirm that a BB reply reaches the original VS Code chat and uses the configured local model. Record the upstream commit for each release.
+When updating VS Code, create a new branch in the fork from the exact upstream commit and cherry-pick the Local ACP commits. Build Windows x64, then verify in BB that a reply reaches the original VS Code chat and that a question or tool confirmation can be answered. Update the submodule pointer after that check. The standalone TypeScript patch is an export for users who build from a separate upstream checkout.

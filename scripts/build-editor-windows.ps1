@@ -1,43 +1,53 @@
 #requires -Version 7.0
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$SourceRoot,
+    [string]$SourceRoot = (Join-Path (Split-Path -Parent $PSScriptRoot) 'editor'),
     [switch]$PrepareOnly
 )
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'This build script packages Windows x64 VS Code.' }
+$root = Split-Path -Parent $PSScriptRoot
+$pinnedCore = & git -C $root rev-parse --verify ':editor' 2>$null
+if ($LASTEXITCODE -ne 0) { $pinnedCore = $null }
+if (!(Test-Path -LiteralPath (Join-Path $SourceRoot '.git'))) {
+    throw 'Initialize the editor submodule with git submodule update --init, or pass -SourceRoot for a separate checkout.'
+}
 $source = (Resolve-Path -LiteralPath $SourceRoot).Path
 $expectedCommit = '8d578c35358882e1372cc5bd96e1c3e4fdc28525'
 $previousCommit = 'd8e7b56cfb4be060f87f3851bb8261846054f639'
 $head = & git -C $source rev-parse --verify HEAD
-if ($LASTEXITCODE -ne 0 -or $head -cnotin @($expectedCommit, $previousCommit)) {
-    throw "Use a separate checkout at VS Code commit $expectedCommit or $previousCommit."
+if ($LASTEXITCODE -ne 0 -or $head -cnotin @($pinnedCore, $expectedCommit, $previousCommit)) {
+    throw 'Use the pinned editor submodule or a supported upstream VS Code checkout.'
 }
 $repo = (& git -C $source rev-parse --show-toplevel).Trim()
 if ($LASTEXITCODE -ne 0 -or [IO.Path]::GetFullPath($repo) -ine $source) {
     throw 'Point SourceRoot to the root of the separate VS Code checkout.'
 }
 
-$root = Split-Path -Parent $PSScriptRoot
-$patchDirectory = Join-Path $root 'patches/vscode-copilot'
-[string[]]$patches = if ($head -ceq $expectedCommit) {
-    Join-Path $root 'patches/vscode-insiders-1.150/local-acp-source.patch'
+if ($head -ceq $pinnedCore) {
+    & git -C $source diff --quiet HEAD --
+    if ($LASTEXITCODE -ne 0) { throw 'The pinned editor checkout has tracked modifications.' }
 } else {
-    (Join-Path $patchDirectory 'observe-local-session.patch'),
-    (Join-Path $patchDirectory 'local-endpoint-no-redirect.patch')
-}
-& git -C $source apply --recount --check @patches 2>$null
-if ($LASTEXITCODE -eq 0) {
-    & git -C $source apply --recount @patches
-    if ($LASTEXITCODE -ne 0) { throw 'Could not apply the Local ACP patches.' }
-} else {
-    & git -C $source apply --recount --reverse --check @patches 2>$null
-    if ($LASTEXITCODE -ne 0) {
-        throw 'The two patches must apply together. Use a clean checkout or a checkout with both exact patches applied.'
+    $patchDirectory = Join-Path $root 'patches/vscode-copilot'
+    [string[]]$patches = if ($head -ceq $expectedCommit) {
+        Join-Path $root 'patches/vscode-insiders-1.150/local-acp-source.patch'
+    } else {
+        (Join-Path $patchDirectory 'observe-local-session.patch'),
+        (Join-Path $patchDirectory 'local-endpoint-no-redirect.patch')
+    }
+    & git -C $source apply --recount --check @patches 2>$null
+    if ($LASTEXITCODE -eq 0) {
+        & git -C $source apply --recount @patches
+        if ($LASTEXITCODE -ne 0) { throw 'Could not apply the Local ACP patches.' }
+    } else {
+        & git -C $source apply --recount --reverse --check @patches 2>$null
+        if ($LASTEXITCODE -ne 0) {
+            throw 'Use a clean checkout or a checkout with the exact Local ACP patches applied.'
+        }
     }
 }
 if ($PrepareOnly) {
-    [pscustomobject]@{ SourceRoot = $source; Commit = $head; PatchesApplied = $true }
+    [pscustomobject]@{ SourceRoot = $source; Commit = $head; PatchesApplied = $true; PinnedEditor = $head -ceq $pinnedCore }
     return
 }
 
