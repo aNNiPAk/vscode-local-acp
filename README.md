@@ -18,6 +18,8 @@ The alternative installer `scripts/prepare-insiders-1.150.ps1` prepares a separa
 
 Configure the model in a dedicated VS Code profile. For BB, run `scripts/install-windows.ps1` first and keep the returned pipe name. Run `scripts/start-windows.ps1` with the built editor, workspace, profile root, pipe name, model ID and full chat completions endpoint. Keep tool auto-approval disabled and use **Local ACP: Start Bridge** in VS Code.
 
+The BB catalog can copy a link to the original VS Code chat. Open it in a compatible editor with the Local ACP extension, the original profile and the original workspace. If Windows has no handler for the editor's URI scheme, use **Local ACP: Open Chat Link** in that editor and paste the link. Links contain the local chat ID and do not send a prompt or export the conversation.
+
 ## Maintenance
 
 The 1.150 TypeScript patch accepts ACP `resource_link` blocks alongside a text prompt. Local links must resolve inside the current workspace. Use a file URI with `#L10` or `#L10-L20` for line references. This feature requires an editor built with the updated source patch.

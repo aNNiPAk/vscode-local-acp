@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "engines": { "vscode": "^1.147.0" },
-  "activationEvents": ["onStartupFinished"],
+  "activationEvents": ["onStartupFinished", "onUri"],
   "main": "./extension.cjs",
   "contributes": {
     "mcpServerDefinitionProviders": [
@@ -13,6 +13,7 @@
     "commands": [
       { "command": "vscode-local-acp.start", "title": "Local ACP: Start Bridge" },
       { "command": "vscode-local-acp.stop", "title": "Local ACP: Stop Bridge" },
+      { "command": "vscode-local-acp.openChatLink", "title": "Local ACP: Open Chat Link" },
       { "command": "vscode-local-acp.showDiagnostics", "title": "Local ACP: Show Diagnostics" }
     ]
   }

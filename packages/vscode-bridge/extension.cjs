@@ -296,6 +296,37 @@ function activate(context) {
   const output = vscode.window.createOutputChannel('VS Code Local ACP');
   const write = line => output.appendLine(line);
   context.subscriptions.push(output);
+  const chatLinkHandler = {
+    async handleUri(uri) {
+      const id = /^\/chat\/([a-zA-Z0-9_-]{1,512})$/.exec(uri.path)?.[1];
+      if (uri.authority !== 'local-acp.vscode-local-acp' || !id || uri.query || uri.fragment || vscode.env.remoteName) return;
+      const folders = vscode.workspace.workspaceFolders;
+      if (!folders?.length || folders.some(folder => folder.uri.scheme !== 'file' || folder.uri.authority)) {
+        void vscode.window.showWarningMessage('Open the original local workspace before using this Local ACP chat link.');
+        return;
+      }
+      const roots = folders.map(folder => folder.uri.toString());
+      try {
+        const opened = await vscode.commands.executeCommand(
+          'workbench.action.chat.inspectChatModel', 'local-acp-session', 'attach',
+          roots[0], `vscode-chat-session://local/${id}`, undefined, undefined, undefined, undefined,
+          undefined, undefined, roots);
+        if (opened === true) return;
+      } catch {
+        // A missing session or unsupported editor is reported without exposing the link.
+      }
+      void vscode.window.showWarningMessage('Local ACP could not open this chat. Check the editor build, profile and workspace.');
+    },
+  };
+  context.subscriptions.push(vscode.window.registerUriHandler(chatLinkHandler));
+  context.subscriptions.push(vscode.commands.registerCommand('vscode-local-acp.openChatLink', async () => {
+    const value = await vscode.window.showInputBox({
+      prompt: 'Paste a Local ACP chat link',
+      validateInput: input => /^(?:vscode-insiders|vscode|code-oss):\/\/local-acp\.vscode-local-acp\/chat\/[a-zA-Z0-9_-]{1,512}$/.test(input.trim())
+        ? undefined : 'Expected a Local ACP chat link.',
+    });
+    if (value) await chatLinkHandler.handleUri(vscode.Uri.parse(value.trim()));
+  }));
   context.subscriptions.push(vscode.commands.registerCommand('vscode-local-acp.showDiagnostics', () => output.show(true)));
   context.subscriptions.push(vscode.commands.registerCommand('vscode-local-acp.start', async (automatic = false) => {
     if (listener || starting) return;
