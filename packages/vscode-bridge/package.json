@@ -7,6 +7,10 @@
   "activationEvents": ["onStartupFinished", "onUri"],
   "main": "./extension.cjs",
   "contributes": {
+    "configurationDefaults": {
+      "chat.defaultToCopilotHarness": false,
+      "chat.editor.preferCopilotHarness": false
+    },
     "mcpServerDefinitionProviders": [
       { "id": "bb-session-tools", "label": "Local ACP · BB tools" }
     ],

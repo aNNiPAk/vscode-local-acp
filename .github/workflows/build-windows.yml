@@ -85,6 +85,11 @@ jobs:
       - name: Build and verify editor
         shell: pwsh
         run: |
+          # Upstream's version reader expects a .git directory, but a submodule uses a .git file.
+          $env:BUILD_SOURCEVERSION = (git -C editor rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $env:BUILD_SOURCEVERSION -cnotmatch '^[0-9a-f]{40}$') {
+            throw 'Could not resolve the pinned editor commit.'
+          }
           $build = ./scripts/build-editor-windows.ps1
           $editorDir = Split-Path -Parent $build.Editor
           $version = & (Join-Path $editorDir 'bin/code-oss.cmd') --version
