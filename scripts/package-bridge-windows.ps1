@@ -1,0 +1,58 @@
+#requires -Version 7.0
+param([Parameter(Mandatory)][string]$OutputDirectory)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
+$null = New-Item -ItemType Directory -Force -Path $output
+$stage = Join-Path $output ("bridge-staging-" + [guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $stage
+$archive = Join-Path $output 'local-acp-windows-x64.zip'
+if (Test-Path -LiteralPath $archive) { throw 'Choose an output directory without an existing Local ACP archive.' }
+
+Push-Location -LiteralPath $root
+try {
+    & npm.cmd ci
+    if ($LASTEXITCODE -ne 0) { throw 'Could not install bridge dependencies.' }
+    & npm.cmd run build
+    if ($LASTEXITCODE -ne 0) { throw 'Could not build the Local ACP bridge.' }
+    foreach ($relative in @(
+        'README.md', 'package.json', 'package-lock.json',
+        'dist/acp-agent', 'dist/ipc-protocol', 'dist/vscode-bridge',
+        'packages/vscode-bridge/extension.cjs', 'packages/vscode-bridge/package.json',
+        'scripts/start-windows.ps1', 'scripts/install-windows.ps1',
+        'scripts/uninstall-windows.ps1', 'scripts/bb-settings.ps1'
+    )) {
+        $target = Join-Path $stage $relative
+        $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target)
+        Copy-Item -LiteralPath (Join-Path $root $relative) -Destination $target -Recurse
+    }
+
+    $relayDir = Join-Path $stage 'packages/windows-pipe/publish'
+    & dotnet publish packages/windows-pipe/WindowsPipe.csproj -c Release -r win-x64 --self-contained true -o $relayDir
+    if ($LASTEXITCODE -ne 0) { throw 'Could not publish the Windows named pipe relay.' }
+    & npm.cmd ci --prefix $stage --omit=dev
+    if ($LASTEXITCODE -ne 0) { throw 'Could not stage bridge runtime dependencies.' }
+
+    $bridgeCommit = & git rev-parse HEAD
+    if ($LASTEXITCODE -ne 0) { throw 'Could not identify the bridge commit.' }
+    $editorCommit = & git rev-parse --verify 'HEAD:editor'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not identify the pinned editor commit.' }
+    @{ bridgeCommit = $bridgeCommit; editorCommit = $editorCommit; platform = 'win32-x64' } |
+        ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stage 'build-info.json')
+
+    & tar.exe -a -cf $archive -C $stage .
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create the Local ACP archive.' }
+    Get-FileHash -LiteralPath $archive -Algorithm SHA256 |
+        ForEach-Object { "$($_.Hash.ToLowerInvariant())  local-acp-windows-x64.zip" } |
+        Set-Content -Encoding ascii -LiteralPath "$archive.sha256"
+    Write-Output $archive
+} finally {
+    Pop-Location
+    $resolvedStage = (Resolve-Path -LiteralPath $stage).Path
+    $resolvedOutput = (Resolve-Path -LiteralPath $output).Path.TrimEnd('\')
+    if ((Split-Path -Parent $resolvedStage).TrimEnd('\') -ieq $resolvedOutput -and
+        (Split-Path -Leaf $resolvedStage) -match '^bridge-staging-[a-f0-9]{32}$') {
+        Remove-Item -LiteralPath $resolvedStage -Recurse -Force
+    }
+}

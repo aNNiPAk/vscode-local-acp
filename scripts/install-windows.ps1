@@ -7,7 +7,9 @@ $root = Split-Path -Parent $PSScriptRoot
 $node = (Get-Command node.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $cli = (Resolve-Path -LiteralPath (Join-Path $root 'dist/acp-agent/cli.js')).Path
 $relay = (Resolve-Path -LiteralPath $(if ($RelayPath) { $RelayPath } else {
-    Join-Path $root 'packages/windows-pipe/bin/Debug/net10.0-windows/WindowsPipe.exe'
+    $published = Join-Path $root 'packages/windows-pipe/publish/WindowsPipe.exe'
+    if (Test-Path -LiteralPath $published -PathType Leaf) { $published }
+    else { Join-Path $root 'packages/windows-pipe/bin/Debug/net10.0-windows/WindowsPipe.exe' }
 })).Path
 $bb = Get-BbInvocation $BbPath
 $current = @(Read-BbAgents $bb)

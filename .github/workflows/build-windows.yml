@@ -1,0 +1,92 @@
+name: Build Local ACP for Windows
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      build_editor:
+        description: Build the compatible Code - OSS editor as a separate archive
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  bridge:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+          cache: npm
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Package bridge and Windows relay
+        shell: pwsh
+        run: ./scripts/package-bridge-windows.ps1 -OutputDirectory "$env:RUNNER_TEMP/local-acp-artifacts"
+      - name: Verify the bridge archive
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'local-acp-artifacts/local-acp-windows-x64.zip'
+          $files = & tar.exe -tf $archive
+          if ($LASTEXITCODE -ne 0) { throw 'Could not list bridge archive.' }
+          foreach ($file in @('dist/acp-agent/cli.js', 'packages/windows-pipe/publish/WindowsPipe.exe', 'build-info.json')) {
+            if ($file -notin ($files -replace '^\./', '')) { throw "Bridge archive is missing $file." }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: local-acp-windows-x64
+          path: ${{ runner.temp }}/local-acp-artifacts/*
+          if-no-files-found: error
+
+  editor:
+    if: github.event_name == 'workflow_dispatch' && inputs.build_editor
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned editor
+        shell: pwsh
+        run: |
+          git -c core.longpaths=true submodule update --init --depth 1 editor
+          if ($LASTEXITCODE -ne 0) { throw 'Could not check out the pinned editor.' }
+          ./scripts/build-editor-windows.ps1 -PrepareOnly
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: editor/.nvmrc
+          architecture: x64
+      - name: Prepare editor toolchain
+        shell: pwsh
+        run: |
+          $pnpm = (Get-Content editor/package.json -Raw | ConvertFrom-Json).packageManager
+          npm.cmd install --global $pnpm
+          if ($LASTEXITCODE -ne 0) { throw 'Could not install pinned pnpm.' }
+          $sdk = (Get-ItemProperty 'HKLM:/SOFTWARE/WOW6432Node/Microsoft/Windows Kits/Installed Roots').KitsRoot10
+          $signTool = Get-ChildItem (Join-Path $sdk 'bin') -Filter signtool.exe -Recurse |
+              Where-Object { $_.Directory.Name -eq 'x64' } |
+              Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
+          if (!$signTool) { throw 'Windows SDK x64 SignTool is missing.' }
+          $signTool.DirectoryName | Add-Content -LiteralPath $env:GITHUB_PATH
+      - name: Build and verify editor
+        shell: pwsh
+        run: |
+          $build = ./scripts/build-editor-windows.ps1
+          $editorDir = Split-Path -Parent $build.Editor
+          $version = & (Join-Path $editorDir 'bin/code-oss.cmd') --version
+          if ($LASTEXITCODE -ne 0 -or $build.Commit -notin $version) { throw 'Unexpected editor build version.' }
+          $archive = Join-Path $env:RUNNER_TEMP 'local-acp-editor-win32-x64.zip'
+          tar.exe -a -cf $archive -C $editorDir .
+          if ($LASTEXITCODE -ne 0) { throw 'Could not archive the editor.' }
+          $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  local-acp-editor-win32-x64.zip" | Set-Content -Encoding ascii -LiteralPath "$archive.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: local-acp-editor-win32-x64
+          path: ${{ runner.temp }}/local-acp-editor-win32-x64.zip*
+          if-no-files-found: error

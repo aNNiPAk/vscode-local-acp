@@ -78,9 +78,9 @@ try {
         }
         $env:npm_config_node_gyp = $bundledNodeGyp
     }
-    & pnpm install --frozen-lockfile
+    & pnpm install --frozen-lockfile | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'VS Code dependency installation failed. Check the preceding pnpm and compiler output.' }
-    & pnpm run gulp vscode-win32-x64
+    & pnpm run gulp vscode-win32-x64 | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'VS Code x64 packaging failed. Check the preceding Gulp output.' }
     $product = Get-Content -Raw product.json | ConvertFrom-Json
     $editor = (Resolve-Path -LiteralPath (Join-Path $destination ($product.nameShort + '.exe'))).Path

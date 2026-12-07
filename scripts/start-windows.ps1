@@ -31,7 +31,9 @@ $profile = [IO.Path]::GetFullPath($ProfileRoot)
 $root = Split-Path -Parent $PSScriptRoot
 $extension = Join-Path $root 'packages/vscode-bridge'
 $relay = (Resolve-Path -LiteralPath $(if ($RelayPath) { $RelayPath } else {
-    Join-Path $root 'packages/windows-pipe/bin/Debug/net10.0-windows/WindowsPipe.exe'
+    $published = Join-Path $root 'packages/windows-pipe/publish/WindowsPipe.exe'
+    if (Test-Path -LiteralPath $published -PathType Leaf) { $published }
+    else { Join-Path $root 'packages/windows-pipe/bin/Debug/net10.0-windows/WindowsPipe.exe' }
 })).Path
 $null = Resolve-Path -LiteralPath (Join-Path $root 'dist/acp-agent/windows-listener.js')
 $userData = if ($UserDataDirectory) { (Resolve-Path -LiteralPath $UserDataDirectory).Path } else { Join-Path $profile 'user-data' }

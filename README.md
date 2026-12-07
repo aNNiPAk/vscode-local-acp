@@ -22,6 +22,14 @@ Configure the model in a dedicated VS Code profile. For BB, run `scripts/install
 
 The BB catalog can copy a link to the original VS Code chat. Open it in a compatible editor with the Local ACP extension, the original profile and the original workspace. If Windows has no handler for the editor's URI scheme, use **Local ACP: Open Chat Link** in that editor and paste the link. Links contain the local chat ID and do not send a prompt or export the conversation.
 
+## Windows artifacts
+
+The **Build Local ACP for Windows** workflow publishes `local-acp-windows-x64.zip` for changes to `main` and pull requests. In **Actions → Build Local ACP for Windows → Run workflow**, enable **build_editor** to also build the matching Code - OSS archive from the pinned fork. Each archive has a SHA-256 file. The bridge's `build-info.json` records both commits.
+
+Unpack the bridge and editor archives into separate folders. The bridge includes its Node dependencies and Windows relay. Use the existing x64 Node.js installation on the destination PC. Launch it with the bridge archive's `scripts/start-windows.ps1 -Editor '<path to Code - OSS.exe>'` plus the workspace, profile, model, endpoint and pipe arguments described above. Register the bridge from its intended permanent directory. For an existing BB registration, extract an update to a staging directory and copy the bridge files into the original bridge directory after stopping it, so BB's configured paths stay valid.
+
+To package the bridge on your own PC, run `scripts/package-bridge-windows.ps1 -OutputDirectory D:\acp-artifacts` with Node.js, npm and the .NET 10 SDK.
+
 ## Maintenance
 
 The 1.150 TypeScript patch accepts ACP `resource_link` blocks alongside a text prompt. Local links must resolve inside the current workspace. Use a file URI with `#L10` or `#L10-L20` for line references. This feature requires an editor built with the updated source patch.
@@ -39,3 +47,5 @@ To pass BB dynamic tools into the editor, launch `start-windows.ps1` with `-Enab
 With the updated editor and a BB version that supports ACP forms, standard text-only tool confirmations and model questions appear in BB during the turn. Choose **Allow once** or **Deny** for a tool, or answer the form and submit it. Text questions and single-choice questions are supported. Terminal confirmations, custom approval controls, passwords, multi-select questions and forms with special validation are handled in VS Code. If a form cannot be displayed or a decision arrives after the original prompt has been resolved, the bridge leaves the editor in control.
 
 When updating VS Code, create a new branch in the fork from the exact upstream commit and cherry-pick the Local ACP commits. Build Windows x64, then verify in BB that a reply reaches the original VS Code chat and that a question or tool confirmation can be answered. Update the submodule pointer after that check. The standalone TypeScript patch is an export for users who build from a separate upstream checkout.
+
+To move the changes by hand, check out the updated upstream commit in the fork and cherry-pick the Local ACP commits from oldest to newest. For 1.150, the series is `3691d609`, `ff33d960`, `c3ed7c9c`. Once the new fork branch is published, check out its commit in `editor/`, stage `editor` and run the Windows workflow on that candidate branch. The bridge archive requires a compatible editor containing those changes. Stock Insiders updates do not carry the edits forward automatically.
