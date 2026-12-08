@@ -88,7 +88,7 @@ async function promptContext(content, roots, includeFileContents) {
   }));
 }
 
-async function createBackend({ modelId, endpoint, enableBbMcp, workspaceState }) {
+async function createBackend({ modelId, endpoint, enableBbMcp, workspaceState, followChatModel, pinEndpoint }) {
   const folders = vscode.workspace.workspaceFolders;
   if (vscode.env.remoteName || !folders?.length || folders.some(folder => folder.uri.scheme !== 'file' || folder.uri.authority)) {
     throw Error('Open a local workspace to start VS Code Local ACP.');
@@ -103,16 +103,19 @@ async function createBackend({ modelId, endpoint, enableBbMcp, workspaceState })
   const root = runtimeRoot;
   const { createWorkspaceCatalog } = await import(pathToFileURL(path.join(root, 'dist/vscode-bridge/catalog.js')).href);
   const { liveResponseUpdates } = await import(pathToFileURL(path.join(root, 'dist/vscode-bridge/tool-updates.js')).href);
-  const embeddedContext = await vscode.commands.executeCommand(
+  const capabilities = followChatModel ? await vscode.commands.executeCommand(
+    'workbench.action.chat.inspectChatModel', 'local-acp-follow-model') : undefined;
+  if (followChatModel && capabilities?.version !== 1) throw Error('This editor patch does not support following the chat model.');
+  const embeddedContext = followChatModel ? capabilities.embeddedContext === true : await vscode.commands.executeCommand(
     'workbench.action.chat.inspectChatModel', 'local-acp-validate-model', modelId, endpoint, 'context-v2') === true;
-  const multiRoot = await vscode.commands.executeCommand(
+  const multiRoot = followChatModel ? capabilities.multiRoot === true : await vscode.commands.executeCommand(
     'workbench.action.chat.inspectChatModel', 'local-acp-validate-model', modelId, endpoint, 'workspace-v2') === true;
   if (additionalDirectories.length && !multiRoot) {
     throw Error('This editor build does not support additional workspace directories.');
   }
-  const command = (operation, id, turn, text, files, selectedModel = modelId, mode) => vscode.commands.executeCommand(
+  const command = (operation, id, turn, text, files, selectedModel = modelId, mode, selectedEndpoint = endpoint) => vscode.commands.executeCommand(
     'workbench.action.chat.inspectChatModel', 'local-acp-session',
-    operation, folder.toString(), id, turn, text, selectedModel, endpoint, files, mode, workspaceUris);
+    operation, folder.toString(), id, turn, text, selectedModel, selectedEndpoint, files, mode, workspaceUris);
   const pending = new Set();
   const preferenceKey = 'local-acp.session-options.v1';
   const sessionKey = id => createHash('sha256').update(id).digest('hex');
@@ -163,12 +166,12 @@ async function createBackend({ modelId, endpoint, enableBbMcp, workspaceState })
       },
     }),
     async configOptions(sessionId) {
-      const options = await vscode.commands.executeCommand(
+      const options = followChatModel ? undefined : await vscode.commands.executeCommand(
         'workbench.action.chat.inspectChatModel', 'local-acp-validate-model', modelId, endpoint, 'list');
-      if (!Array.isArray(options)) return undefined;
-      if (!options.some(option => option.value === modelId)) throw Error('The configured local model is unavailable.');
+      if (!followChatModel && !Array.isArray(options)) return undefined;
+      if (options && !options.some(option => option.value === modelId)) throw Error('The configured local model is unavailable.');
       const config = [
-        { id: 'model', category: 'model', name: 'Model', type: 'select', currentValue: modelId, options },
+        ...(options ? [{ id: 'model', category: 'model', name: 'Model', type: 'select', currentValue: modelId, options }] : []),
         { id: 'mode', category: 'mode', name: 'Mode', type: 'select', currentValue: 'agent', options: [
           { value: 'agent', name: 'Agent' }, { value: 'ask', name: 'Ask' }, { value: 'edit', name: 'Edit' },
         ] },
@@ -258,12 +261,24 @@ async function createBackend({ modelId, endpoint, enableBbMcp, workspaceState })
         }
       }
       try {
+        let selectedModel = selection?.get('model');
+        let selectedEndpoint = endpoint;
+        if (followChatModel) {
+          const selected = await command('selected-model', sessionId);
+          if (!selected || typeof selected.modelId !== 'string' || typeof selected.endpoint !== 'string') {
+            const { RequestError } = await import('@agentclientprotocol/sdk');
+            throw RequestError.invalidParams(undefined, 'Select a local Custom Endpoint model in the linked VS Code chat.');
+          }
+          selectedModel = selected.modelId;
+          selectedEndpoint = selected.endpoint;
+          pinEndpoint(selectedEndpoint);
+        }
         const files = await promptContext(content, roots, selection?.get('file-attachments') === 'contents');
         if (signal.aborted) return 'cancelled';
         const operation = files.some(item => item.kind !== 'file') ? 'submit-with-context' : files.length ? 'submit-with-files' : 'submit';
         if (operation === 'submit-with-context' && !embeddedContext) throw Error('This editor build does not support folder or text attachments.');
         const requestId = await command(operation, sessionId, turn, text, files,
-          selection?.get('model'), selection?.get('mode'));
+          selectedModel, selection?.get('mode'), selectedEndpoint);
         if (typeof requestId !== 'string' || !requestId) throw Error('Local Harness did not return a request ID.');
         await publish({
           sessionUpdate: 'agent_message_chunk',
@@ -310,23 +325,19 @@ async function createBackend({ modelId, endpoint, enableBbMcp, workspaceState })
 }
 
 async function start(settings) {
-  const { relay, pipe, modelId, endpoint } = settings;
+  const { relay, pipe, modelId, endpoint, followChatModel } = settings;
   settings.setPhase?.('CONFIG');
   if (!relay || !path.isAbsolute(relay) || !/^vscode-local-acp-[a-f0-9]{32}$/.test(pipe ?? '') ||
-      !modelId || !endpoint) throw Error('Expected relay path, pipe name, model ID, and endpoint.');
+      (!followChatModel && (!modelId || !endpoint))) throw Error('Expected relay path, pipe name, and a model configuration.');
   if (!(await stat(relay)).isFile()) throw Error('Windows pipe relay is unavailable.');
   if (!vscode.workspace.isTrusted || vscode.env.remoteName) throw Error('Local ACP requires a trusted local workspace.');
-  const url = new URL(endpoint);
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
-    throw Error('Use an HTTP(S) endpoint without credentials, query or fragment.');
-  }
   settings.setPhase?.('COPILOT');
   const copilot = vscode.extensions.getExtension('github.copilot-chat');
   if (!copilot) throw Error('Enable the built-in GitHub Copilot Chat extension in this profile first.');
   await copilot.activate();
   const pin = globalThis[Symbol.for('vscode-local-acp.redirect-guard.v2')];
-  if (typeof pin === 'function') pin(endpoint);
-  else if (globalThis[Symbol.for('vscode-local-acp.redirect-guard.v1')] !== endpoint) {
+  if (followChatModel ? typeof pin !== 'function' :
+    (typeof pin !== 'function' && globalThis[Symbol.for('vscode-local-acp.redirect-guard.v1')] !== endpoint)) {
     throw Error('The pinned Local ACP endpoint requires the Copilot redirect patch.');
   }
   const permissions = vscode.workspace.getConfiguration('chat.tools');
@@ -335,11 +346,14 @@ async function start(settings) {
     throw Error('Disable global and terminal auto-approval in the Local ACP profile.');
   }
   settings.setPhase?.('BACKEND');
-  const backend = await createBackend(settings);
-  settings.setPhase?.('MODEL');
-  const confirmed = await vscode.commands.executeCommand('workbench.action.chat.inspectChatModel',
-    'local-acp-validate-model', modelId, endpoint);
-  if (!confirmed) throw Error('The configured Custom Endpoint model is unavailable.');
+  const backend = await createBackend({ ...settings, pinEndpoint: pin });
+  if (!followChatModel) {
+    settings.setPhase?.('MODEL');
+    const confirmed = await vscode.commands.executeCommand('workbench.action.chat.inspectChatModel',
+      'local-acp-validate-model', modelId, endpoint);
+    if (!confirmed) throw Error('The configured Custom Endpoint model is unavailable.');
+    pin?.(endpoint);
+  }
   settings.setPhase?.('LISTENER');
   const root = runtimeRoot;
   const { listenOnWindowsPipePool } = await import(pathToFileURL(path.join(root, 'dist/acp-agent/windows-listener.js')).href);
@@ -424,7 +438,7 @@ function activate(context) {
       });
     } catch (error) {
       const knownErrors = {
-        'Expected relay path, pipe name, model ID, and endpoint.': 'INVALID_BRIDGE_CONFIGURATION',
+        'Expected relay path, pipe name, and a model configuration.': 'INVALID_BRIDGE_CONFIGURATION',
         'Windows pipe relay is unavailable.': 'RELAY_UNAVAILABLE',
         'The pinned Local ACP endpoint requires the Copilot redirect patch.': 'COPILOT_PATCH_UNAVAILABLE',
         'Disable global and terminal auto-approval in the Local ACP profile.': 'AUTO_APPROVAL_ENABLED',

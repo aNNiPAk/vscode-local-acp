@@ -186,6 +186,12 @@ index 1de2821..a4eb0f5 100644
 +	}
 +	const model = chat.getSession(resource);
 +	const widget = widgets.getWidgetBySessionResource(resource);
++	if (operation === 'selected-model') {
++		if (!model || widget?.viewModel?.model !== model || ('isImported' in model && model.isImported === true)) {
++			return undefined;
++		}
++		return resolveLocalACPSelectedModel(accessor, widget.input.currentLanguageModel);
++	}
 +	if (!model || model.isImported || typeof turnId !== 'string') {
 +		throw new Error('The attached Local Harness session is no longer open.');
 +	}
@@ -245,6 +251,34 @@ index 1de2821..a4eb0f5 100644
 +		throw new Error('Could not associate the Local Harness response with its request.');
 +	}
 +	return response.requestId;
++}
++
++async function resolveLocalACPSelectedModel(accessor: ServicesAccessor, identifier: string | undefined) {
++	if (!identifier) {
++		return undefined;
++	}
++	const models = accessor.get(ILanguageModelsService);
++	const metadata = models.lookupLanguageModel(identifier);
++	if (!metadata || metadata.vendor !== 'customendpoint') {
++		return undefined;
++	}
++	const groups = models.getLanguageModelGroups('customendpoint').filter(group => group.modelIdentifiers.includes(identifier));
++	const config = groups.length === 1 ? groups[0].group : undefined;
++	if (!config || !Array.isArray(config.models)) {
++		return undefined;
++	}
++	const candidates = config.models.filter(model => model?.id === metadata.id);
++	if (candidates.length !== 1 || typeof candidates[0].url !== 'string') {
++		return undefined;
++	}
++	let endpoint = candidates[0].url;
++	if (!endpoint.includes('/responses') && !endpoint.includes('/chat/completions') && !endpoint.includes('/messages')) {
++		endpoint = endpoint.replace(/\/$/, '');
++		endpoint += /\/v\d+$/.test(endpoint) ? '/chat/completions' : '/v1/chat/completions';
++	}
++	return (await validateLocalACPModel(accessor, metadata.id, endpoint)) === identifier
++		? { modelId: metadata.id, endpoint }
++		: undefined;
 +}
 +
 +async function validateLocalACPModel(accessor: ServicesAccessor, modelId: string, endpoint: string) {

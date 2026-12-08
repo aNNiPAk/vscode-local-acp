@@ -29,7 +29,7 @@ index 4af9082a..a0d245c1 100644
  			resp.status,
  			resp.statusText,
 diff --git a/src/vs/workbench/contrib/chat/browser/actions/chatDeveloperActions.ts b/src/vs/workbench/contrib/chat/browser/actions/chatDeveloperActions.ts
-index 1de28213..26fec0d9 100644
+index 1de28213..d047b557 100644
 --- a/src/vs/workbench/contrib/chat/browser/actions/chatDeveloperActions.ts
 +++ b/src/vs/workbench/contrib/chat/browser/actions/chatDeveloperActions.ts
 @@ -3,8 +3,10 @@
@@ -74,7 +74,7 @@ index 1de28213..26fec0d9 100644
  import { IWorkbenchEnvironmentService } from '../../../../services/environment/common/environmentService.js';
  
  function uriReplacer(_key: string, value: unknown): unknown {
-@@ -312,6 +324,632 @@ class LogChatIndexAction extends Action2 {
+@@ -312,6 +324,666 @@ class LogChatIndexAction extends Action2 {
  	}
  }
  
@@ -316,6 +316,12 @@ index 1de28213..26fec0d9 100644
 +	}
 +	const model = chat.getSession(resource);
 +	const widget = widgets.getWidgetBySessionResource(resource);
++	if (operation === 'selected-model') {
++		if (!model || widget?.viewModel?.model !== model || ('isImported' in model && model.isImported === true)) {
++			return undefined;
++		}
++		return resolveLocalACPSelectedModel(accessor, widget.input.currentLanguageModel);
++	}
 +	if (!model || ('isImported' in model && model.isImported === true) || typeof turnId !== 'string') {
 +		throw new Error('The attached Local Harness session is no longer open.');
 +	}
@@ -434,6 +440,34 @@ index 1de28213..26fec0d9 100644
 +	const configured = await Promise.all([...candidates].map(async ([value, name]) =>
 +		await validateLocalACPModel(accessor, value, endpoint) ? { value, name } : undefined));
 +	return configured.filter(model => model !== undefined);
++}
++
++async function resolveLocalACPSelectedModel(accessor: ServicesAccessor, identifier: string | undefined) {
++	if (!identifier) {
++		return undefined;
++	}
++	const models = accessor.get(ILanguageModelsService);
++	const metadata = models.lookupLanguageModel(identifier);
++	if (!metadata || metadata.vendor !== 'customendpoint') {
++		return undefined;
++	}
++	const groups = models.getLanguageModelGroups('customendpoint').filter(group => group.modelIdentifiers.includes(identifier));
++	const config = groups.length === 1 ? groups[0].group : undefined;
++	if (!config || !Array.isArray(config.models)) {
++		return undefined;
++	}
++	const candidates = config.models.filter(model => model?.id === metadata.id);
++	if (candidates.length !== 1 || typeof candidates[0].url !== 'string') {
++		return undefined;
++	}
++	let endpoint = candidates[0].url;
++	if (!endpoint.includes('/responses') && !endpoint.includes('/chat/completions') && !endpoint.includes('/messages')) {
++		endpoint = endpoint.replace(/\/$/, '');
++		endpoint += /\/v\d+$/.test(endpoint) ? '/chat/completions' : '/v1/chat/completions';
++	}
++	return (await validateLocalACPModel(accessor, metadata.id, endpoint)) === identifier
++		? { modelId: metadata.id, endpoint }
++		: undefined;
 +}
 +
 +async function validateLocalACPModel(accessor: ServicesAccessor, modelId: string, endpoint: string) {
@@ -707,12 +741,18 @@ index 1de28213..26fec0d9 100644
  class InspectChatModelAction extends Action2 {
  	static readonly ID = 'workbench.action.chat.inspectChatModel';
  
-@@ -326,7 +964,32 @@ class InspectChatModelAction extends Action2 {
+@@ -326,7 +998,38 @@ class InspectChatModelAction extends Action2 {
  		});
  	}
  
 -	override async run(accessor: ServicesAccessor, ...args: unknown[]): Promise<void> {
 +	override async run(accessor: ServicesAccessor, ...args: unknown[]) {
++		if (args[0] === 'local-acp-follow-model') {
++			const environment = accessor.get(IWorkbenchEnvironmentService);
++			return !environment.remoteAuthority && isLocalACPAllowed(accessor, environment)
++				? { version: 1, embeddedContext: true, multiRoot: true }
++				: undefined;
++		}
 +		if (args[0] === 'local-acp-session') {
 +			return runLocalACP(accessor, args.slice(1));
 +		}
@@ -741,7 +781,7 @@ index 1de28213..26fec0d9 100644
  		const chatWidgetService = accessor.get(IChatWidgetService);
  		const editorService = accessor.get(IEditorService);
  		const widget = chatWidgetService.lastFocusedWidget;
-@@ -363,6 +1026,7 @@ class InspectChatModelAction extends Action2 {
+@@ -363,6 +1066,7 @@ class InspectChatModelAction extends Action2 {
  				pinned: true
  			}
  		});

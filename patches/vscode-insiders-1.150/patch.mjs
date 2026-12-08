@@ -30,6 +30,10 @@ if (typeof e[0] === 'string' && e[0].startsWith('local-acp-')) {
   const localAcpAllowed = o.get(IWorkbenchEnvironmentService).isExtensionDevelopment ||
     (o.get(IConfigurationService).inspect('localAcp.enabled').userLocalValue === true &&
       o.get(${build.trust}).isWorkspaceTrusted());
+  if (e[0] === 'local-acp-follow-model') {
+    return localAcpAllowed && !o.get(IWorkbenchEnvironmentService).remoteAuthority
+      ? { version: 1, embeddedContext: false, multiRoot: false } : undefined;
+  }
   const ChatViewPaneTarget = ${build.target}, URI = M, Response = ${build.response}, DisposableStore = L, CancellationToken = fe;
   const convertLegacyChatSessionTiming = ${build.timing};
   const ChatAgentLocation = { Chat: 'panel' }, ChatModeKind = { Agent: 'agent' }, ChatPermissionLevel = { Default: 'default' };

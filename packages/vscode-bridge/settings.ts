@@ -10,6 +10,7 @@ export function readBridgeSettings(readUser: UserSetting, runtimeRoot: string, l
       modelId: legacy.LOCAL_ACP_MODEL_ID,
       endpoint: legacy.LOCAL_ACP_ENDPOINT,
       enableBbMcp: legacy.LOCAL_ACP_ENABLE_BB_MCP === '1',
+      followChatModel: false,
     };
   }
   if (readUser('enabled') !== true) throw Error('Enable Local ACP in user settings first.');
@@ -23,5 +24,6 @@ export function readBridgeSettings(readUser: UserSetting, runtimeRoot: string, l
     modelId: text('modelId'),
     endpoint: text('endpoint'),
     enableBbMcp: readUser('enableBbMcp') === true,
+    followChatModel: readUser('followChatModel') !== false,
   };
 }
