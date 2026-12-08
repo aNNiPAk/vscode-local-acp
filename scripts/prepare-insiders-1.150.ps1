@@ -2,7 +2,8 @@
 param(
     [string]$Destination,
     [string]$Source = (Join-Path $env:ProgramFiles 'Microsoft VS Code Insiders'),
-    [switch]$ProbeOnly
+    [switch]$ProbeOnly,
+    [switch]$LocateOnly
 )
 $ErrorActionPreference = 'Stop'
 $sourceRoot = (Resolve-Path -LiteralPath $Source).Path
@@ -13,6 +14,10 @@ if ($LASTEXITCODE -ne 0 -or $version.Count -lt 3 -or $version[1] -cnotmatch '^[a
     throw 'Could not identify the active VS Code Insiders x64 build.'
 }
 $app = $version[1].Substring(0, 10) + '/resources/app'
+if ($LocateOnly) {
+    [pscustomobject]@{ App = Join-Path $sourceRoot $app; Commit = $version[1] }
+    return
+}
 $probe = & $node (Join-Path $patchDir 'probe.mjs') (Join-Path $sourceRoot $app)
 if ($LASTEXITCODE -ne 0) { throw 'The installed editor did not pass the Local ACP probe.' }
 if ($ProbeOnly) { $probe | ConvertFrom-Json; return }

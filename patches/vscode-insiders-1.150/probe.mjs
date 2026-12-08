@@ -45,12 +45,12 @@ export function inspectMetadata(root) {
   return { app, commit: product.commit, version: editor.version, copilotVersion: extension.version };
 }
 
-export function inspectBundles(root) {
+export function inspectBundles(root, originals) {
   const metadata = inspectMetadata(root);
   const build = builds[metadata.commit];
   const workbenchAnchor = `static{this.ID="workbench.action.chat.inspectChatModel"}constructor(){super({id:s.ID,title:H(${build.inspectLabel},"Inspect Chat Model"),icon:P.inspect,category:gt.Developer,f1:!0,precondition:se.enabled})}async run(o,...e){`;
-  const workbench = readFileSync(join(metadata.app, workbenchPath));
-  const copilot = readFileSync(join(metadata.app, copilotPath));
+  const [workbench, copilot] = originals ?? [readFileSync(join(metadata.app, workbenchPath)),
+    readFileSync(join(metadata.app, copilotPath))];
   const dependencies = [
     `${build.environment}=be("environmentService")`, '$e=be("contextService")', 'li=be("IChatService")',
     `Pt=be("chatWidgetService"),${build.target}=Symbol("ChatViewPaneTarget")`,

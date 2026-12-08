@@ -4,7 +4,8 @@ param(
     [string]$InstallRoot = '',
     [string]$Source = '',
     [ValidatePattern('^v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$')][string]$Version,
-    [string]$Archive
+    [string]$Archive,
+    [switch]$Restore
 )
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'This installer requires Windows.' }
@@ -26,6 +27,7 @@ if (!$Source) {
 }
 if (!$Source) { throw 'VS Code Insiders was not found. Specify its installation directory with -Source.' }
 if ($Archive -and $Version) { throw 'Choose either -Archive or -Version.' }
+if ($Restore -and ($Archive -or $Version)) { throw 'Restore uses the currently installed Local ACP package.' }
 $sourceRoot = (Resolve-Path -LiteralPath $Source).Path
 if ($root.TrimEnd('\') -ieq $sourceRoot.TrimEnd('\') -or
     $root.StartsWith($sourceRoot.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
@@ -35,7 +37,39 @@ $node = (Get-Command node.exe -CommandType Application | Select-Object -First 1)
 $null = New-Item -ItemType Directory -Force -Path $root
 $lock = [IO.File]::Open((Join-Path $root '.update.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
 $stage = Join-Path $root ('update-' + [guid]::NewGuid().ToString('N'))
+function Invoke-InstalledPatch([string]$Package, [string]$Mode) {
+    $prepare = Join-Path $Package 'scripts/prepare-insiders-1.150.ps1'
+    $patch = Join-Path $Package 'patches/vscode-insiders-1.150/patch.mjs'
+    $build = & $prepare -Source $sourceRoot -LocateOnly
+    $backup = Join-Path $root 'backups'
+    $running = Get-Process -Name 'Code - Insiders' -ErrorAction SilentlyContinue | Where-Object {
+        !$_.Path -or $_.Path.StartsWith($sourceRoot.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)
+    }
+    if ($running) { throw 'Close all windows and background processes for this VS Code Insiders installation, then retry.' }
+    & $node $patch check $build.App $backup | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Local ACP could not verify Insiders commit $($build.Commit)." }
+    foreach ($directory in @('out/vs/workbench', 'extensions/copilot/dist')) {
+        $testFile = Join-Path (Join-Path $build.App $directory) ('.local-acp-write-' + [guid]::NewGuid().ToString('N'))
+        try {
+            $handle = [IO.FileStream]::new($testFile, 'CreateNew', 'Write', 'None', 1, 'DeleteOnClose')
+            $handle.Dispose()
+        } catch [UnauthorizedAccessException] {
+            throw 'Cannot write to the installed editor. Reopen PowerShell 7 as Administrator under the same Windows account and retry.'
+        }
+    }
+    $result = & $node $patch $Mode $build.App $backup
+    if ($LASTEXITCODE -ne 0) { throw "Local ACP could not ${Mode} the installed editor." }
+    $expected = if ($Mode -eq 'restore') { 'restored' } else { 'patched' }
+    if (($result | ConvertFrom-Json).status -cne $expected) { throw 'Unexpected Local ACP patch result.' }
+    return $build
+}
 try {
+    if ($Restore) {
+        $active = Get-Content -LiteralPath $currentFile -Raw | ConvertFrom-Json
+        $null = Invoke-InstalledPatch (Join-Path $root $active.package) 'restore'
+        Write-Output 'Original bundles restored. Run Update-LocalACP.ps1 to reapply Local ACP.'
+        return
+    }
     $null = New-Item -ItemType Directory -Path $stage
     if ($Archive) {
         $zip = (Resolve-Path -LiteralPath $Archive).Path
@@ -59,47 +93,15 @@ try {
         Expand-Archive -LiteralPath $zip -DestinationPath $expanded
         [IO.Directory]::Move($expanded, $package)
     }
-    $prepare = Join-Path $package 'scripts/prepare-insiders-1.150.ps1'
-    if (!(Test-Path -LiteralPath $prepare -PathType Leaf)) { throw 'This Local ACP release does not include the Insiders installer.' }
-    $probe = & $prepare -Source $sourceRoot -ProbeOnly
-    $patch = Join-Path $package 'patches/vscode-insiders-1.150/patch.mjs'
-    $fingerprint = @(
-        $probe.workbench.sha256
-        $probe.copilot.sha256
-        foreach ($file in @('patches/vscode-insiders-1.150/patch.mjs', 'patches/vscode-insiders-1.150/probe.mjs',
-            'patches/vscode-copilot/observe-local-session.patch')) {
-            (Get-FileHash -LiteralPath (Join-Path $package $file)).Hash
-        }
-    ) -join ':'
-    $editorHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($fingerprint))).ToLowerInvariant()
-    $editorName = "editor-$($probe.commit.Substring(0, 10))-$($editorHash.Substring(0, 16))"
-    $editorDir = Join-Path $root $editorName
-    if (!(Test-Path -LiteralPath $editorDir)) {
-        # Backups are keyed to the absolute editor path, so prepare at its final location.
-        try {
-            & $prepare -Source $sourceRoot -Destination $editorDir | Out-Host
-        } catch {
-            if ((Split-Path -Parent $editorDir) -ieq $root.TrimEnd('\') -and
-                $editorName -match '^editor-[a-f0-9]{10}-[a-f0-9]{16}$' -and
-                (Test-Path -LiteralPath $editorDir -PathType Container)) {
-                Remove-Item -LiteralPath $editorDir -Recurse -Force -ErrorAction SilentlyContinue
-            }
-            throw
-        }
-    }
-    $app = Join-Path $editorDir ($probe.commit.Substring(0, 10) + '/resources/app')
-    $check = & $node $patch check $app (Join-Path $editorDir 'local-acp-backup')
-    if ($LASTEXITCODE -ne 0 -or ($check | ConvertFrom-Json).status -cne 'patched') {
-        throw 'The prepared editor failed the Local ACP check. The active installation was not changed.'
-    }
-
+    $editor = (Resolve-Path -LiteralPath (Join-Path $sourceRoot 'Code - Insiders.exe')).Path
+    $build = Invoke-InstalledPatch $package 'apply'
     Copy-Item -LiteralPath (Join-Path $package 'scripts/start-windows.ps1') -Destination (Join-Path $root 'Start-LocalACP.ps1') -Force
     Copy-Item -LiteralPath (Join-Path $package 'scripts/update-local-acp.ps1') -Destination (Join-Path $root 'Update-LocalACP.ps1') -Force
     $state = Join-Path $stage 'current.json'
-    [ordered]@{ package = $packageName; editor = "$editorName/Code - Insiders.exe"; commit = $probe.commit; source = $sourceRoot } |
+    [ordered]@{ package = $packageName; editor = $editor; commit = $build.Commit; source = $sourceRoot } |
         ConvertTo-Json | Set-Content -LiteralPath $state -Encoding utf8
     [IO.File]::Move($state, $currentFile, $true)
-    [pscustomobject]@{ Editor = Join-Path $editorDir 'Code - Insiders.exe'; Commit = $probe.commit
+    [pscustomobject]@{ Editor = $editor; Commit = $build.Commit
         Start = Join-Path $root 'Start-LocalACP.ps1'; Update = Join-Path $root 'Update-LocalACP.ps1' }
 } finally {
     if ((Split-Path -Parent $stage) -ieq $root.TrimEnd('\') -and (Split-Path -Leaf $stage) -match '^update-[a-f0-9]{32}$') {

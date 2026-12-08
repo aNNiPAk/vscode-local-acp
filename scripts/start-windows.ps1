@@ -25,11 +25,14 @@ $currentFile = Join-Path $PSScriptRoot 'current.json'
 if (Test-Path -LiteralPath $currentFile -PathType Leaf) {
     $current = Get-Content -LiteralPath $currentFile -Raw | ConvertFrom-Json
     $root = Join-Path $PSScriptRoot $current.package
-    if (!$Editor) { $Editor = Join-Path $PSScriptRoot $current.editor }
+    if (!$Editor) {
+        $Editor = if ([IO.Path]::IsPathFullyQualified($current.editor)) { $current.editor }
+            else { Join-Path $PSScriptRoot $current.editor }
+    }
 }
 if (!$Editor) { throw 'Specify -Editor or use Start-LocalACP.ps1 from a managed installation.' }
 $editorExe = (Resolve-Path -LiteralPath $Editor).Path
-if ([IO.Path]::GetExtension($editorExe) -ine '.exe') { throw 'Supply the executable of the isolated, patched VS Code build.' }
+if ([IO.Path]::GetExtension($editorExe) -ine '.exe') { throw 'Supply the executable of the patched VS Code build.' }
 $folder = (Resolve-Path -LiteralPath $Workspace).Path
 if (!(Test-Path -LiteralPath $folder -PathType Container) -and
     [IO.Path]::GetExtension($folder) -ine '.code-workspace') {

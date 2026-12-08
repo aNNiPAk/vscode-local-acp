@@ -10,9 +10,11 @@ Install Node.js and PowerShell 7, then download [Update-LocalACP.ps1](https://ra
 pwsh -NoProfile -File .\Update-LocalACP.ps1 -InstallRoot 'D:\LocalACP'
 ```
 
-By default the updater uses the latest GitHub release. Pass `-Version v0.1.3` to select a release, or `-Source` to point to a nonstandard Insiders installation. It verifies the archive checksum, detects the active Insiders build, and prepares a separate patched copy. The previously selected editor stays available when the new build is unsupported. An identical editor is reused on subsequent updates.
+Close VS Code Insiders before installing or updating Local ACP. For an Insiders system installation under Program Files, run PowerShell 7 as Administrator under the same Windows account.
 
-Run `D:\LocalACP\Update-LocalACP.ps1` after updating Insiders. To launch the prepared editor, use `D:\LocalACP\Start-LocalACP.ps1` with the workspace, profile root, pipe, model and endpoint parameters from the **Run** section. The launcher selects the current managed editor automatically.
+Starting with v0.1.4, the updater patches the active Insiders installation in place. `-InstallRoot` selects where to store the bridge and backups of the two modified bundles. Pass `-Source` for a nonstandard Insiders installation or `-Version` to select a compatible release. The updater verifies the archive checksum and rejects unsupported builds before writing to the editor.
+
+Run `D:\LocalACP\Update-LocalACP.ps1` after updating Insiders. Use `D:\LocalACP\Update-LocalACP.ps1 -Restore` to restore the stock bundles for the current Insiders commit. Start Local ACP using `D:\LocalACP\Start-LocalACP.ps1` with the workspace, profile root, pipe, model and endpoint parameters from the **Run** section.
 
 ## Supported source build
 

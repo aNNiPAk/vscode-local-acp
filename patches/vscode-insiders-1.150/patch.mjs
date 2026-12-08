@@ -108,6 +108,8 @@ try {
     if (mode === 'restore') {
       swap(current, originals);
       console.log(JSON.stringify({ status: 'restored', backup }));
+    } else if (mode === 'apply' && current.every((bytes, index) => sha256(bytes) === manifest.patched[index])) {
+      applyPatch(false, originals, current);
     } else if (current.every((bytes, index) => sha256(bytes) === manifest.patched[index])) {
       console.log(JSON.stringify({ status: 'patched', backup }));
     } else if (mode === 'check' && current.every((bytes, index) => sha256(bytes) === manifest.original[index])) {
@@ -129,8 +131,8 @@ try {
   rmSync(lock);
 }
 
-function applyPatch(saveBackup) {
-  const { workbench, copilot, workbenchAnchor, workbenchOffset, copilotOffset, build } = inspectBundles(app);
+function applyPatch(saveBackup, savedOriginals, current) {
+  const { workbench, copilot, workbenchAnchor, workbenchOffset, copilotOffset, build } = inspectBundles(app, savedOriginals);
   const originals = [workbench, copilot];
   const next = [patchWorkbench(workbench, workbenchOffset, workbenchAnchor, build), patchCopilot(copilot, copilotOffset)];
   const manifest = { app, original: originals.map(sha256), patched: next.map(sha256) };
@@ -141,7 +143,23 @@ function applyPatch(saveBackup) {
       else if (!readFileSync(backupFile).equals(bytes)) throw Error('An incomplete backup does not match the stock bundle.');
     }
   }
-  installBytes(manifestPath, JSON.stringify(manifest, null, 2));
-  swap(originals, next);
+  const previous = current ?? originals;
+  if (!current) {
+    installBytes(manifestPath, JSON.stringify(manifest, null, 2));
+    swap(previous, next);
+    console.log(JSON.stringify({ status: 'patched', backup, ...manifest }));
+    return;
+  }
+  if (previous.every((bytes, index) => bytes.equals(next[index]))) {
+    console.log(JSON.stringify({ status: 'patched', backup }));
+    return;
+  }
+  swap(previous, next);
+  try {
+    installBytes(manifestPath, JSON.stringify(manifest, null, 2));
+  } catch (error) {
+    swap(next, previous);
+    throw error;
+  }
   console.log(JSON.stringify({ status: 'patched', backup, ...manifest }));
 }
