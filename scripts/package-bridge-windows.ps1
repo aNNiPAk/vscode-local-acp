@@ -21,7 +21,10 @@ try {
         'dist/acp-agent', 'dist/ipc-protocol', 'dist/vscode-bridge',
         'packages/vscode-bridge/extension.cjs', 'packages/vscode-bridge/package.json',
         'scripts/start-windows.ps1', 'scripts/install-windows.ps1',
-        'scripts/uninstall-windows.ps1', 'scripts/bb-settings.ps1'
+        'scripts/uninstall-windows.ps1', 'scripts/bb-settings.ps1',
+        'scripts/prepare-insiders-1.150.ps1', 'scripts/update-local-acp.ps1',
+        'patches/vscode-insiders-1.150/patch.mjs', 'patches/vscode-insiders-1.150/probe.mjs',
+        'patches/vscode-copilot/observe-local-session.patch'
     )) {
         $target = Join-Path $stage $relative
         $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target)
@@ -45,6 +48,7 @@ try {
     }
     & npm.cmd ci --prefix $stage --omit=dev
     if ($LASTEXITCODE -ne 0) { throw 'Could not stage bridge runtime dependencies.' }
+    Copy-Item -Recurse -LiteralPath 'node_modules/typescript' -Destination (Join-Path $stage 'node_modules/typescript')
 
     $bridgeCommit = & git rev-parse HEAD
     if ($LASTEXITCODE -ne 0) { throw 'Could not identify the bridge commit.' }

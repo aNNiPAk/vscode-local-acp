@@ -1,7 +1,7 @@
 #requires -Version 7.0
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$Editor,
+    [string]$Editor,
     [Parameter(Mandatory)][string]$Workspace,
     [Parameter(Mandatory)][string]$ProfileRoot,
     [Parameter(Mandatory)][string]$PipeName,
@@ -20,6 +20,14 @@ $ErrorActionPreference = 'Stop'
 if ($PipeName -cnotmatch '^vscode-local-acp-[a-f0-9]{32}$') { throw 'Invalid Local ACP pipe name.' }
 if (!$Endpoint.IsAbsoluteUri -or $Endpoint.Scheme -notin @('http', 'https') -or
     $Endpoint.UserInfo -or $Endpoint.Query -or $Endpoint.Fragment) { throw 'Expected an endpoint URL without credentials or query parameters.' }
+$root = Split-Path -Parent $PSScriptRoot
+$currentFile = Join-Path $PSScriptRoot 'current.json'
+if (Test-Path -LiteralPath $currentFile -PathType Leaf) {
+    $current = Get-Content -LiteralPath $currentFile -Raw | ConvertFrom-Json
+    $root = Join-Path $PSScriptRoot $current.package
+    if (!$Editor) { $Editor = Join-Path $PSScriptRoot $current.editor }
+}
+if (!$Editor) { throw 'Specify -Editor or use Start-LocalACP.ps1 from a managed installation.' }
 $editorExe = (Resolve-Path -LiteralPath $Editor).Path
 if ([IO.Path]::GetExtension($editorExe) -ine '.exe') { throw 'Supply the executable of the isolated, patched VS Code build.' }
 $folder = (Resolve-Path -LiteralPath $Workspace).Path
@@ -28,7 +36,6 @@ if (!(Test-Path -LiteralPath $folder -PathType Container) -and
     throw 'Expected a workspace folder or .code-workspace file.'
 }
 $profile = [IO.Path]::GetFullPath($ProfileRoot)
-$root = Split-Path -Parent $PSScriptRoot
 $extension = Join-Path $root 'packages/vscode-bridge'
 $relay = (Resolve-Path -LiteralPath $(if ($RelayPath) { $RelayPath } else {
     $published = Join-Path $root 'packages/windows-pipe/publish/WindowsPipe.exe'

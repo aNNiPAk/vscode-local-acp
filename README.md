@@ -2,6 +2,18 @@
 
 Local ACP connects an Agent Client Protocol client, such as BB, to a local VS Code chat on Windows. The bridge uses a Windows named pipe and sends replies through the model configured in VS Code.
 
+## Install and update on Windows
+
+Install Node.js and PowerShell 7, then download [Update-LocalACP.ps1](https://raw.githubusercontent.com/aNNiPAk/vscode-local-acp/main/scripts/update-local-acp.ps1) and run it:
+
+```powershell
+pwsh -NoProfile -File .\Update-LocalACP.ps1 -InstallRoot 'D:\LocalACP'
+```
+
+By default the updater uses the latest GitHub release. Pass `-Version v0.1.3` to select a release, or `-Source` to point to a nonstandard Insiders installation. It verifies the archive checksum, detects the active Insiders build, and prepares a separate patched copy. The previously selected editor stays available when the new build is unsupported. An identical editor is reused on subsequent updates.
+
+Run `D:\LocalACP\Update-LocalACP.ps1` after updating Insiders. To launch the prepared editor, use `D:\LocalACP\Start-LocalACP.ps1` with the workspace, profile root, pipe, model and endpoint parameters from the **Run** section. The launcher selects the current managed editor automatically.
+
 ## Supported source build
 
 - VS Code 1.150.0, upstream commit `be5531a90f90f4b542c62017a78e08091a72a3e3`

@@ -44,7 +44,9 @@ jobs:
           $archive = Join-Path $env:RUNNER_TEMP 'local-acp-artifacts/local-acp-windows-x64.zip'
           $files = & tar.exe -tf $archive
           if ($LASTEXITCODE -ne 0) { throw 'Could not list bridge archive.' }
-          foreach ($file in @('dist/acp-agent/cli.js', 'packages/windows-pipe/publish/WindowsPipe.exe', 'build-info.json')) {
+          foreach ($file in @('dist/acp-agent/cli.js', 'packages/windows-pipe/publish/WindowsPipe.exe', 'build-info.json',
+              'scripts/update-local-acp.ps1', 'scripts/prepare-insiders-1.150.ps1',
+              'patches/vscode-insiders-1.150/patch.mjs', 'node_modules/typescript/lib/typescript.js')) {
             if ($file -notin ($files -replace '^\./', '')) { throw "Bridge archive is missing $file." }
           }
           $extract = Join-Path $env:RUNNER_TEMP 'local-acp-pipe-test'
