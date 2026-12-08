@@ -4,7 +4,7 @@ Local ACP connects an Agent Client Protocol client, such as BB, to a local VS Co
 
 ## Supported source build
 
-- VS Code 1.150.0, upstream commit `8d578c35358882e1372cc5bd96e1c3e4fdc28525`
+- VS Code 1.150.0, upstream commit `be5531a90f90f4b542c62017a78e08091a72a3e3`
 - Windows x64, PowerShell 7, Node.js 24.22.3 or newer 24.x, pnpm 12.16.0
 - Python and Visual Studio C++ tools with Windows SDK
 
@@ -14,7 +14,7 @@ Clone Local ACP to a short path such as `D:\acp` and run `git submodule update -
 
 The script also accepts `-SourceRoot` for a separate checkout at the pinned fork commit or a supported upstream commit. For the latter, it applies the corresponding compatibility patch.
 
-The alternative installer `scripts/prepare-insiders-1.150.ps1` prepares a separate copy of the exact supported Insiders build.
+The alternative installer `scripts/prepare-insiders-1.150.ps1` prepares a separate copy of Insiders x64. It accepts commits `be5531a90f` and `8d578c3535` with their original bundled Copilot Chat.
 
 ## Run
 

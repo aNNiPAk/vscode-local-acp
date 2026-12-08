@@ -14,9 +14,10 @@ if (!(Test-Path -LiteralPath (Join-Path $SourceRoot '.git'))) {
 }
 $source = (Resolve-Path -LiteralPath $SourceRoot).Path
 $expectedCommit = '8d578c35358882e1372cc5bd96e1c3e4fdc28525'
+$updatedCommit = 'be5531a90f90f4b542c62017a78e08091a72a3e3'
 $previousCommit = 'd8e7b56cfb4be060f87f3851bb8261846054f639'
 $head = & git -C $source rev-parse --verify HEAD
-if ($LASTEXITCODE -ne 0 -or $head -cnotin @($pinnedCore, $expectedCommit, $previousCommit)) {
+if ($LASTEXITCODE -ne 0 -or $head -cnotin @($pinnedCore, $updatedCommit, $expectedCommit, $previousCommit)) {
     throw 'Use the pinned editor submodule or a supported upstream VS Code checkout.'
 }
 $repo = (& git -C $source rev-parse --show-toplevel).Trim()
@@ -29,7 +30,9 @@ if ($head -ceq $pinnedCore) {
     if ($LASTEXITCODE -ne 0) { throw 'The pinned editor checkout has tracked modifications.' }
 } else {
     $patchDirectory = Join-Path $root 'patches/vscode-copilot'
-    [string[]]$patches = if ($head -ceq $expectedCommit) {
+    [string[]]$patches = if ($head -ceq $updatedCommit) {
+        Join-Path $root 'patches/vscode-insiders-1.150/be5531a90-source.patch'
+    } elseif ($head -ceq $expectedCommit) {
         Join-Path $root 'patches/vscode-insiders-1.150/local-acp-source.patch'
     } else {
         (Join-Path $patchDirectory 'observe-local-session.patch'),

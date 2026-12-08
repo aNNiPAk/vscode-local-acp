@@ -12,7 +12,11 @@ if ($target.StartsWith($sourceRoot.TrimEnd('\') + '\', [StringComparison]::Ordin
 }
 $node = (Get-Command node.exe -CommandType Application).Source
 $patchDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'patches/vscode-insiders-1.150'
-$app = '8d578c3535/resources/app'
+$version = @(& (Join-Path $sourceRoot 'bin/code-insiders.cmd') --version)
+if ($LASTEXITCODE -ne 0 -or $version.Count -lt 3 -or $version[1] -cnotmatch '^[a-f0-9]{40}$' -or $version[2] -cne 'x64') {
+    throw 'Could not identify the active VS Code Insiders x64 build.'
+}
+$app = $version[1].Substring(0, 10) + '/resources/app'
 & $node (Join-Path $patchDir 'probe.mjs') (Join-Path $sourceRoot $app)
 if ($LASTEXITCODE -ne 0) { throw 'The installed editor did not pass the Local ACP probe.' }
 & robocopy.exe $sourceRoot $target /E /XJ /R:1 /W:1 /NJH /NJS /NFL /NDL /NP

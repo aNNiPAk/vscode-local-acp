@@ -3,7 +3,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, r
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import ts from 'typescript';
-import { copilotAnchor, copilotPath, inspectBundles, inspectMetadata, sha256, workbenchAnchor, workbenchPath } from './probe.mjs';
+import { copilotAnchor, copilotPath, inspectBundles, inspectMetadata, sha256, workbenchPath } from './probe.mjs';
 
 const [mode, root, stateRoot = join(homedir(), '.bb', 'state', 'vscode-local-acp', '1.150')] = process.argv.slice(2);
 if (!root || !['apply', 'check', 'restore'].includes(mode)) throw Error('Usage: patch.mjs apply|check|restore <resources/app> [backup root]');
@@ -12,7 +12,7 @@ const backup = join(stateRoot, sha256(app.toLowerCase()).slice(0, 16));
 const manifestPath = join(backup, 'manifest.json');
 const files = [workbenchPath, copilotPath];
 
-function patchWorkbench(before, offset) {
+function patchWorkbench(before, offset, workbenchAnchor, build) {
   const source = readFileSync(new URL('../vscode-copilot/observe-local-session.patch', import.meta.url), 'utf8')
     .split(/\r?\n/);
   const begin = source.findIndex(line => line.startsWith('+function localACPResultText'));
@@ -25,10 +25,10 @@ function patchWorkbench(before, offset) {
   const code = `
 if (typeof e[0] === 'string' && e[0].startsWith('local-acp-')) {
   /* vscode-local-acp.1.150 */
-  const IWorkbenchEnvironmentService = zn, IWorkspaceContextService = $e, IChatService = li;
-  const IChatWidgetService = Pt, IConfigurationService = z, ILanguageModelsService = ir, IAgentSessionsService = ul;
-  const ChatViewPaneTarget = px, URI = M, Response = ZJo, DisposableStore = L, CancellationToken = fe;
-  const convertLegacyChatSessionTiming = Tzi;
+  const IWorkbenchEnvironmentService = ${build.environment}, IWorkspaceContextService = $e, IChatService = li;
+  const IChatWidgetService = Pt, IConfigurationService = z, ILanguageModelsService = ${build.models}, IAgentSessionsService = ul;
+  const ChatViewPaneTarget = ${build.target}, URI = M, Response = ${build.response}, DisposableStore = L, CancellationToken = fe;
+  const convertLegacyChatSessionTiming = ${build.timing};
   const ChatAgentLocation = { Chat: 'panel' }, ChatModeKind = { Agent: 'agent' }, ChatPermissionLevel = { Default: 'default' };
   const ToolConfirmKind = { Denied: 0, Skipped: 5 };
   const IChatToolInvocation = { StateKind: {
@@ -130,9 +130,9 @@ try {
 }
 
 function applyPatch(saveBackup) {
-  const { workbench, copilot, workbenchOffset, copilotOffset } = inspectBundles(app);
+  const { workbench, copilot, workbenchAnchor, workbenchOffset, copilotOffset, build } = inspectBundles(app);
   const originals = [workbench, copilot];
-  const next = [patchWorkbench(workbench, workbenchOffset), patchCopilot(copilot, copilotOffset)];
+  const next = [patchWorkbench(workbench, workbenchOffset, workbenchAnchor, build), patchCopilot(copilot, copilotOffset)];
   const manifest = { app, original: originals.map(sha256), patched: next.map(sha256) };
   if (saveBackup) {
     for (const [index, bytes] of originals.entries()) {
