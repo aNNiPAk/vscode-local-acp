@@ -12,7 +12,7 @@ pwsh -NoProfile -File .\Update-LocalACP.ps1 -InstallRoot 'D:\LocalACP'
 
 Close VS Code Insiders before installing or updating Local ACP. For an Insiders system installation under Program Files, run PowerShell 7 as Administrator under the same Windows account.
 
-Starting with v0.1.4, the updater patches the active Insiders installation in place. `-InstallRoot` selects where to store the bridge and backups of the two modified bundles. Pass `-Source` for a nonstandard Insiders installation or `-Version` to select a compatible release. The updater verifies the archive checksum and rejects unsupported builds before writing to the editor.
+Starting with v0.1.4, the updater patches the active Insiders installation in place. `-InstallRoot` selects where to store the bridge and launcher. Backups of the two modified bundles go under `resources/local-acp-backup` next to `resources/app` in the active Insiders build. Pass `-Source` for a nonstandard Insiders installation or `-Version` to select a compatible release.
 
 Run `D:\LocalACP\Update-LocalACP.ps1` after updating Insiders. Use `D:\LocalACP\Update-LocalACP.ps1 -Restore` to restore the stock bundles for the current Insiders commit. Start Local ACP using `D:\LocalACP\Start-LocalACP.ps1` with the workspace, profile root, pipe, model and endpoint parameters from the **Run** section.
 

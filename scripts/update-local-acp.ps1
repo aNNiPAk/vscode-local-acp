@@ -41,13 +41,11 @@ function Invoke-InstalledPatch([string]$Package, [string]$Mode) {
     $prepare = Join-Path $Package 'scripts/prepare-insiders-1.150.ps1'
     $patch = Join-Path $Package 'patches/vscode-insiders-1.150/patch.mjs'
     $build = & $prepare -Source $sourceRoot -LocateOnly
-    $backup = Join-Path $root 'backups'
+    $backup = Join-Path (Split-Path -Parent $build.App) 'local-acp-backup'
     $running = Get-Process -Name 'Code - Insiders' -ErrorAction SilentlyContinue | Where-Object {
         !$_.Path -or $_.Path.StartsWith($sourceRoot.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)
     }
     if ($running) { throw 'Close all windows and background processes for this VS Code Insiders installation, then retry.' }
-    & $node $patch check $build.App $backup | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "Local ACP could not verify Insiders commit $($build.Commit)." }
     foreach ($directory in @('out/vs/workbench', 'extensions/copilot/dist')) {
         $testFile = Join-Path (Join-Path $build.App $directory) ('.local-acp-write-' + [guid]::NewGuid().ToString('N'))
         try {
@@ -57,6 +55,19 @@ function Invoke-InstalledPatch([string]$Package, [string]$Mode) {
             throw 'Cannot write to the installed editor. Reopen PowerShell 7 as Administrator under the same Windows account and retry.'
         }
     }
+    $legacy = Join-Path $root 'backups'
+    if (Test-Path -LiteralPath $legacy -PathType Container) {
+        $key = & $node -e 'const fs=require("node:fs"), c=require("node:crypto"); console.log(c.createHash("sha256").update(fs.realpathSync(process.argv[1]).toLowerCase()).digest("hex").slice(0,16))' $build.App
+        if ($LASTEXITCODE -ne 0 -or $key -cnotmatch '^[a-f0-9]{16}$') { throw 'Could not identify the installed app directory.' }
+        $old = Join-Path $legacy $key
+        $new = Join-Path $backup $key
+        if ((Test-Path -LiteralPath (Join-Path $old 'manifest.json') -PathType Leaf) -and !(Test-Path -LiteralPath $new)) {
+            $null = New-Item -ItemType Directory -Force -Path $backup
+            Copy-Item -LiteralPath $old -Destination $new -Recurse
+        }
+    }
+    & $node $patch check $build.App $backup | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Local ACP could not verify Insiders commit $($build.Commit)." }
     $result = & $node $patch $Mode $build.App $backup
     if ($LASTEXITCODE -ne 0) { throw "Local ACP could not ${Mode} the installed editor." }
     $expected = if ($Mode -eq 'restore') { 'restored' } else { 'patched' }
