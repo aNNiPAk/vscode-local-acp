@@ -1,11 +1,13 @@
 const vscode = require('vscode');
 const { open, realpath, stat } = require('node:fs/promises');
+const { existsSync } = require('node:fs');
 const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const { createHash, randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const maxAttachmentBytes = 256 * 1024;
+const runtimeRoot = existsSync(path.join(__dirname, 'dist')) ? __dirname : path.resolve(__dirname, '../..');
 
 async function readTextAttachment(file, start, end) {
   const handle = await open(file, 'r');
@@ -98,7 +100,7 @@ async function createBackend({ modelId, endpoint, enableBbMcp, workspaceState })
   if (new Set(roots.map(root => root.toLowerCase())).size !== roots.length) {
     throw Error('Workspace folders must resolve to distinct directories.');
   }
-  const root = path.resolve(__dirname, '../..');
+  const root = runtimeRoot;
   const { createWorkspaceCatalog } = await import(pathToFileURL(path.join(root, 'dist/vscode-bridge/catalog.js')).href);
   const { liveResponseUpdates } = await import(pathToFileURL(path.join(root, 'dist/vscode-bridge/tool-updates.js')).href);
   const embeddedContext = await vscode.commands.executeCommand(
@@ -313,10 +315,18 @@ async function start(settings) {
   if (!relay || !path.isAbsolute(relay) || !/^vscode-local-acp-[a-f0-9]{32}$/.test(pipe ?? '') ||
       !modelId || !endpoint) throw Error('Expected relay path, pipe name, model ID, and endpoint.');
   if (!(await stat(relay)).isFile()) throw Error('Windows pipe relay is unavailable.');
+  if (!vscode.workspace.isTrusted || vscode.env.remoteName) throw Error('Local ACP requires a trusted local workspace.');
+  const url = new URL(endpoint);
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+    throw Error('Use an HTTP(S) endpoint without credentials, query or fragment.');
+  }
   settings.setPhase?.('COPILOT');
   const copilot = vscode.extensions.getExtension('github.copilot-chat');
-  await copilot?.activate();
-  if (globalThis[Symbol.for('vscode-local-acp.redirect-guard.v1')] !== endpoint) {
+  if (!copilot) throw Error('Enable the built-in GitHub Copilot Chat extension in this profile first.');
+  await copilot.activate();
+  const pin = globalThis[Symbol.for('vscode-local-acp.redirect-guard.v2')];
+  if (typeof pin === 'function') pin(endpoint);
+  else if (globalThis[Symbol.for('vscode-local-acp.redirect-guard.v1')] !== endpoint) {
     throw Error('The pinned Local ACP endpoint requires the Copilot redirect patch.');
   }
   const permissions = vscode.workspace.getConfiguration('chat.tools');
@@ -331,7 +341,7 @@ async function start(settings) {
     'local-acp-validate-model', modelId, endpoint);
   if (!confirmed) throw Error('The configured Custom Endpoint model is unavailable.');
   settings.setPhase?.('LISTENER');
-  const root = path.resolve(__dirname, '../..');
+  const root = runtimeRoot;
   const { listenOnWindowsPipePool } = await import(pathToFileURL(path.join(root, 'dist/acp-agent/windows-listener.js')).href);
   return listenOnWindowsPipePool(backend, relay, pipe, settings.diagnostics);
 }
@@ -380,14 +390,16 @@ function activate(context) {
     let started;
     let phase = 'INITIALIZE';
     try {
-      const root = path.resolve(__dirname, '../..');
+      const root = runtimeRoot;
       const { beginDiagnostic } = await import(pathToFileURL(path.join(root, 'dist/acp-agent/diagnostics.js')).href);
       started = beginDiagnostic(write, 'vscode', 'bridge/start');
+      const config = vscode.workspace.getConfiguration('localAcp');
+      const fromUser = key => config.inspect(key)?.globalValue;
+      const legacy = !!process.env.LOCAL_ACP_PIPE_NAME && context.extensionMode === vscode.ExtensionMode.Development;
+      const { readBridgeSettings } = await import(pathToFileURL(path.join(root, 'dist/vscode-bridge/settings.js')).href);
       const settings = {
         workspaceState: context.workspaceState,
-        relay: process.env.LOCAL_ACP_RELAY, pipe: process.env.LOCAL_ACP_PIPE_NAME,
-        modelId: process.env.LOCAL_ACP_MODEL_ID, endpoint: process.env.LOCAL_ACP_ENDPOINT,
-        enableBbMcp: process.env.LOCAL_ACP_ENABLE_BB_MCP === '1',
+        ...readBridgeSettings(fromUser, runtimeRoot, legacy ? process.env : undefined),
         setPhase: value => { phase = value; },
         diagnostics: { write, debug: process.env.LOCAL_ACP_DEBUG === '1' },
       };
@@ -420,7 +432,10 @@ function activate(context) {
       };
       const errorCode = knownErrors[error?.message] || `BRIDGE_START_${phase}_FAILED`;
       started?.('error', undefined, errorCode);
-      void vscode.window.showErrorMessage('Local ACP could not start. Check the workspace, model, relay, and auto-approval settings.');
+      void vscode.window.showErrorMessage([
+        'Enable Local ACP in user settings first.', 'Enable the built-in GitHub Copilot Chat extension in this profile first.',
+      ].includes(error?.message) ? error.message :
+        'Local ACP could not start. Check the workspace, model, relay, and auto-approval settings.');
     } finally {
       starting = false;
     }

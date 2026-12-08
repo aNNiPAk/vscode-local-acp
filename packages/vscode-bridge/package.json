@@ -1,12 +1,27 @@
 {
   "name": "vscode-local-acp",
   "publisher": "local-acp",
-  "version": "0.1.0",
+  "version": "0.1.7",
+  "displayName": "Local ACP",
+  "description": "Connect a local ACP client to VS Code chat.",
   "type": "module",
   "engines": { "vscode": "^1.147.0" },
   "activationEvents": ["onStartupFinished", "onUri"],
   "main": "./extension.cjs",
+  "extensionKind": ["ui"],
+  "capabilities": { "untrustedWorkspaces": { "supported": false } },
   "contributes": {
+    "configuration": {
+      "title": "Local ACP",
+      "properties": {
+        "localAcp.enabled": { "type": "boolean", "default": false, "scope": "machine", "description": "Allow Local ACP in trusted local workspaces." },
+        "localAcp.modelId": { "type": "string", "default": "", "scope": "machine", "description": "Model ID from the Custom Endpoint provider." },
+        "localAcp.endpoint": { "type": "string", "default": "", "scope": "machine", "description": "Full chat completions URL without credentials." },
+        "localAcp.pipeName": { "type": "string", "default": "", "scope": "machine", "description": "Windows pipe name used by the ACP client." },
+        "localAcp.relayPath": { "type": "string", "default": "", "scope": "machine", "description": "Override the bundled Windows relay executable." },
+        "localAcp.enableBbMcp": { "type": "boolean", "default": false, "scope": "machine", "description": "Allow BB tools to request registration in this window." }
+      }
+    },
     "configurationDefaults": {
       "chat.defaultToCopilotHarness": false,
       "chat.editor.preferCopilotHarness": false

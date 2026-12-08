@@ -48,6 +48,28 @@ try {
     }
     & npm.cmd ci --prefix $stage --omit=dev
     if ($LASTEXITCODE -ne 0) { throw 'Could not stage bridge runtime dependencies.' }
+    $vsixStage = Join-Path $stage 'vsix-stage'
+    $null = New-Item -ItemType Directory -Path $vsixStage
+    foreach ($name in @('dist', 'node_modules', 'README.md')) {
+        Copy-Item -Recurse -LiteralPath (Join-Path $stage $name) -Destination (Join-Path $vsixStage $name)
+    }
+    Copy-Item -LiteralPath 'packages/vscode-bridge/extension.cjs' -Destination $vsixStage
+    $vsixRelay = Join-Path $vsixStage 'packages/windows-pipe/publish'
+    $null = New-Item -ItemType Directory -Path $vsixRelay -Force
+    Copy-Item -LiteralPath (Join-Path $relayDir 'WindowsPipe.exe') -Destination $vsixRelay
+    $manifest = Get-Content 'packages/vscode-bridge/package.json' -Raw | ConvertFrom-Json -AsHashtable
+    $manifest.dependencies = (Get-Content 'package.json' -Raw | ConvertFrom-Json -AsHashtable).dependencies
+    $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $vsixStage 'package.json')
+    $vsix = Join-Path $stage 'local-acp-win32-x64.vsix'
+    Push-Location -LiteralPath $vsixStage
+    try {
+        & npm.cmd exec --yes --package '@vscode/vsce@3.6.1' -- vsce package --skip-license --allow-missing-repository --target win32-x64 --out $vsix
+        if ($LASTEXITCODE -ne 0) { throw 'Could not package the Local ACP extension.' }
+    } finally { Pop-Location }
+    if ((Resolve-Path -LiteralPath $vsixStage).Path -ieq (Join-Path (Resolve-Path -LiteralPath $stage).Path 'vsix-stage')) {
+        Remove-Item -LiteralPath $vsixStage -Recurse -Force
+    }
+    Copy-Item -LiteralPath $vsix -Destination $output
     Copy-Item -Recurse -LiteralPath 'node_modules/typescript' -Destination (Join-Path $stage 'node_modules/typescript')
 
     $bridgeCommit = & git rev-parse HEAD

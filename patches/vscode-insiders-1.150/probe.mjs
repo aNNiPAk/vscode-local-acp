@@ -8,13 +8,13 @@ export const copilotPath = 'extensions/copilot/dist/extension.js';
 const builds = {
   '8d578c35358882e1372cc5bd96e1c3e4fdc28525': {
     copilotVersion: '0.78.2026120701', inspectLabel: 11967,
-    environment: 'zn', target: 'px', models: 'ir', response: 'ZJo', timing: 'Tzi',
+    environment: 'zn', target: 'px', models: 'ir', response: 'ZJo', timing: 'Tzi', trust: 'Ir',
     responseAnchor: 'var ZJo=class extends x2i{constructor(e){super(lp(e).map',
     uriAnchor: 'Mwe=class extends M{constructor()',
   },
   'be5531a90f90f4b542c62017a78e08091a72a3e3': {
     copilotVersion: '0.78.2026120801', inspectLabel: 11970,
-    environment: 'Kn', target: 'hx', models: 'or', response: 'dZo', timing: 'Uzi',
+    environment: 'Kn', target: 'hx', models: 'or', response: 'dZo', timing: 'Uzi', trust: 'wr',
     responseAnchor: 'dZo=class extends F2i{constructor(e){super(dp(e).map',
     uriAnchor: 'M=class s{static isUri(o){return o instanceof s',
   },
@@ -53,6 +53,7 @@ export function inspectBundles(root, originals) {
     readFileSync(join(metadata.app, copilotPath))];
   const dependencies = [
     `${build.environment}=be("environmentService")`, '$e=be("contextService")', 'li=be("IChatService")',
+    `${build.trust}=be("workspaceTrustManagementService")`,
     `Pt=be("chatWidgetService"),${build.target}=Symbol("ChatViewPaneTarget")`,
     'z=be("configurationService")', `${build.models}=be("ILanguageModelsService")`, 'ul=be("agentSessions")',
     build.responseAnchor,

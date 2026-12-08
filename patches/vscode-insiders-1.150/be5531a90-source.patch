@@ -1,33 +1,35 @@
 diff --git a/extensions/copilot/src/platform/networking/node/baseFetchFetcher.ts b/extensions/copilot/src/platform/networking/node/baseFetchFetcher.ts
-index 4af9082a..56f08af4 100644
+index 4af9082a..a0d245c1 100644
 --- a/extensions/copilot/src/platform/networking/node/baseFetchFetcher.ts
 +++ b/extensions/copilot/src/platform/networking/node/baseFetchFetcher.ts
-@@ -12,6 +12,13 @@ import { stringifyJsonBody } from '../common/jsonBody';
+@@ -12,6 +12,15 @@ import { stringifyJsonBody } from '../common/jsonBody';
  import { IFetcher, userAgentLibraryHeader } from '../common/networking';
  import { VSCODE_CACHE_STATUS_HEADER } from './taggedCacheInterceptor';
  
 +const localAcpEndpoint = process.env.LOCAL_ACP_ENDPOINT;
-+if (localAcpEndpoint) {
-+	Object.defineProperty(globalThis, Symbol.for('vscode-local-acp.redirect-guard.v1'), {
-+		value: localAcpEndpoint,
-+	});
-+}
++const localAcpEndpoints = new Set(localAcpEndpoint ? [localAcpEndpoint] : []);
++Object.defineProperty(globalThis, Symbol.for('vscode-local-acp.redirect-guard.v1'), {
++	value: localAcpEndpoint,
++});
++Object.defineProperty(globalThis, Symbol.for('vscode-local-acp.redirect-guard.v2'), {
++	value: (endpoint: string) => { localAcpEndpoints.add(endpoint); },
++});
 +
  export type FetchImpl = (
  	input: string | globalThis.Request,
  	init?: RequestInit,
-@@ -98,7 +105,8 @@ export abstract class BaseFetchFetcher implements IFetcher {
+@@ -98,7 +107,8 @@ export abstract class BaseFetchFetcher implements IFetcher {
  	}
  
  	private async _fetch(url: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', headers: { [name: string]: string }, body: string | undefined, signal: AbortSignal, internalId: string, hostname: string, options: FetchOptions): Promise<Response> {
 -		const resp = await this._fetchImpl(url, { method, headers, body, signal }, !!options.cache);
-+		const redirect = url === localAcpEndpoint ? 'error' : undefined;
++		const redirect = localAcpEndpoints.has(url) ? 'error' : undefined;
 +		const resp = await this._fetchImpl(url, { method, headers, body, signal, redirect }, !!options.cache);
  		return new Response(
  			resp.status,
  			resp.statusText,
 diff --git a/src/vs/workbench/contrib/chat/browser/actions/chatDeveloperActions.ts b/src/vs/workbench/contrib/chat/browser/actions/chatDeveloperActions.ts
-index 1de28213..35d7f064 100644
+index 1de28213..26fec0d9 100644
 --- a/src/vs/workbench/contrib/chat/browser/actions/chatDeveloperActions.ts
 +++ b/src/vs/workbench/contrib/chat/browser/actions/chatDeveloperActions.ts
 @@ -3,8 +3,10 @@
@@ -58,10 +60,11 @@ index 1de28213..35d7f064 100644
  import { IStorageService, StorageScope } from '../../../../../platform/storage/common/storage.js';
  import { AUTOPILOT_DONT_SHOW_AGAIN_KEY, AUTO_APPROVE_DONT_SHOW_AGAIN_KEY } from '../../common/chatPermissionStorageKeys.js';
  import { resetShownWarnings } from '../../common/chatPermissionWarnings.js';
-@@ -27,9 +35,12 @@ import { type AgentSandboxCertificateOperation, COPILOT_CLI_AGENT_PROVIDER_ID }
+@@ -27,9 +35,13 @@ import { type AgentSandboxCertificateOperation, COPILOT_CLI_AGENT_PROVIDER_ID }
  import { AGENT_HOST_ENABLED_CONTEXT_KEY } from '../../../../../platform/agentHost/common/agentHostEnablementService.js';
  import { StateComponents } from '../../../../../platform/agentHost/common/state/sessionState.js';
  import { IDialogService } from '../../../../../platform/dialogs/common/dialogs.js';
++import { IWorkspaceTrustManagementService } from '../../../../../platform/workspace/common/workspaceTrust.js';
 +import { IWorkspaceContextService } from '../../../../../platform/workspace/common/workspace.js';
 +import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
  import { IQuickInputService, IQuickPickItem } from '../../../../../platform/quickinput/common/quickInput.js';
@@ -71,10 +74,16 @@ index 1de28213..35d7f064 100644
  import { IWorkbenchEnvironmentService } from '../../../../services/environment/common/environmentService.js';
  
  function uriReplacer(_key: string, value: unknown): unknown {
-@@ -312,6 +323,626 @@ class LogChatIndexAction extends Action2 {
+@@ -312,6 +324,632 @@ class LogChatIndexAction extends Action2 {
  	}
  }
  
++function isLocalACPAllowed(accessor: ServicesAccessor, environment: IWorkbenchEnvironmentService): boolean {
++	return environment.isExtensionDevelopment ||
++		(accessor.get(IConfigurationService).inspect<boolean>('localAcp.enabled').userLocalValue === true &&
++			accessor.get(IWorkspaceTrustManagementService).isWorkspaceTrusted());
++}
++
 +function localACPResultText(details: unknown): string | undefined {
 +	return details && typeof details === 'object' && 'output' in details && typeof details.output === 'string'
 +		? details.output.slice(0, 16384) : undefined;
@@ -263,7 +272,7 @@ index 1de28213..35d7f064 100644
 +	const workspace = context.getWorkspace();
 +	const validWorkspace = () => context.getWorkspace().id === workspace.id &&
 +		localACPWorkspaceMatches(context, workspaceUri, roots);
-+	if (!environment.isExtensionDevelopment || environment.remoteAuthority || !validWorkspace()) {
++	if (!isLocalACPAllowed(accessor, environment) || environment.remoteAuthority || !validWorkspace()) {
 +		throw new Error('Expected a matching local workspace.');
 +	}
 +
@@ -430,7 +439,7 @@ index 1de28213..35d7f064 100644
 +async function validateLocalACPModel(accessor: ServicesAccessor, modelId: string, endpoint: string) {
 +	const environment = accessor.get(IWorkbenchEnvironmentService);
 +	const models = accessor.get(ILanguageModelsService);
-+	if (!environment.isExtensionDevelopment || environment.remoteAuthority || !modelId) {
++	if (!isLocalACPAllowed(accessor, environment) || environment.remoteAuthority || !modelId) {
 +		return undefined;
 +	}
 +	let allowed: URL;
@@ -487,7 +496,7 @@ index 1de28213..35d7f064 100644
 +	const chat = accessor.get(IChatService);
 +	const agentSessions = accessor.get(IAgentSessionsService);
 +	const workspace = context.getWorkspace();
-+	if (!environment.isExtensionDevelopment || environment.remoteAuthority ||
++	if (!isLocalACPAllowed(accessor, environment) || environment.remoteAuthority ||
 +		!localACPWorkspaceMatches(context, workspaceUri, roots) || !Number.isSafeInteger(offset) || offset < 0) {
 +		throw new Error('Expected the current local workspace and a valid history offset.');
 +	}
@@ -574,7 +583,7 @@ index 1de28213..35d7f064 100644
 +async function readLocalACPFixtureResponse(accessor: ServicesAccessor, expectedResource: string, expectedPrompt: string) {
 +	const environment = accessor.get(IWorkbenchEnvironmentService);
 +	const model = accessor.get(IChatWidgetService).lastFocusedWidget?.viewModel?.model;
-+	if (!environment.isExtensionDevelopment || environment.remoteAuthority ||
++	if (!isLocalACPAllowed(accessor, environment) || environment.remoteAuthority ||
 +		!model || model.sessionResource.scheme !== 'vscode-chat-session' ||
 +		model.sessionResource.authority !== 'local' || model.sessionResource.toString() !== expectedResource ||
 +		(expectedPrompt !== 'Reply to the local harness control request.' &&
@@ -596,7 +605,7 @@ index 1de28213..35d7f064 100644
 +	const environment = accessor.get(IWorkbenchEnvironmentService);
 +	const chat = accessor.get(IChatService);
 +	const widgets = accessor.get(IChatWidgetService);
-+	if (!environment.isExtensionDevelopment || environment.remoteAuthority) {
++	if (!isLocalACPAllowed(accessor, environment) || environment.remoteAuthority) {
 +		throw new Error('Expected a local development window.');
 +	}
 +
@@ -647,7 +656,7 @@ index 1de28213..35d7f064 100644
 +	const chat = accessor.get(IChatService);
 +	const model = accessor.get(IChatWidgetService).lastFocusedWidget?.viewModel?.model;
 +	const resource = model?.sessionResource;
-+	if (!environment.isExtensionDevelopment || environment.remoteAuthority ||
++	if (!isLocalACPAllowed(accessor, environment) || environment.remoteAuthority ||
 +		!model || resource?.scheme !== 'vscode-chat-session' || resource.authority !== 'local') {
 +		throw new Error('Expected a local chat in a development window.');
 +	}
@@ -698,7 +707,7 @@ index 1de28213..35d7f064 100644
  class InspectChatModelAction extends Action2 {
  	static readonly ID = 'workbench.action.chat.inspectChatModel';
  
-@@ -326,7 +957,32 @@ class InspectChatModelAction extends Action2 {
+@@ -326,7 +964,32 @@ class InspectChatModelAction extends Action2 {
  		});
  	}
  
@@ -732,7 +741,7 @@ index 1de28213..35d7f064 100644
  		const chatWidgetService = accessor.get(IChatWidgetService);
  		const editorService = accessor.get(IEditorService);
  		const widget = chatWidgetService.lastFocusedWidget;
-@@ -363,6 +1019,7 @@ class InspectChatModelAction extends Action2 {
+@@ -363,6 +1026,7 @@ class InspectChatModelAction extends Action2 {
  				pinned: true
  			}
  		});

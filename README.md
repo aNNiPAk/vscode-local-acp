@@ -14,7 +14,7 @@ Close VS Code Insiders before installing or updating Local ACP. For an Insiders 
 
 Starting with v0.1.4, the updater patches the active Insiders installation in place. `-InstallRoot` selects where to store the bridge and launcher. Backups of the two modified bundles go under `resources/local-acp-backup` next to `resources/app` in the active Insiders build. Pass `-Source` for a nonstandard Insiders installation or `-Version` to select a compatible release.
 
-Run `D:\LocalACP\Update-LocalACP.ps1` after updating Insiders. Use `D:\LocalACP\Update-LocalACP.ps1 -Restore` to restore the stock bundles for the current Insiders commit. Start Local ACP using `D:\LocalACP\Start-LocalACP.ps1` with the workspace, profile root, pipe, model and endpoint parameters from the **Run** section.
+Starting with v0.1.7, the updater also installs the Local ACP VSIX as a user extension. Open Insiders normally and follow the **Run** section. Run `D:\LocalACP\Update-LocalACP.ps1` after updating Insiders. Use `D:\LocalACP\Update-LocalACP.ps1 -Restore` to restore the stock bundles for the current Insiders commit.
 
 ## Supported source build
 
@@ -32,7 +32,18 @@ The alternative installer `scripts/prepare-insiders-1.150.ps1` prepares a separa
 
 ## Run
 
-Configure the model in a dedicated VS Code profile. For BB, run `scripts/install-windows.ps1` first and keep the returned pipe name. Run `scripts/start-windows.ps1` with the built editor, workspace, profile root, pipe name, model ID and full chat completions endpoint. Keep tool auto-approval disabled and use **Local ACP: Start Bridge** in VS Code.
+Enable the built-in **GitHub Copilot Chat** extension in the profile and configure a Custom Endpoint model. For BB, run `scripts/install-windows.ps1` from the bridge package if needed and keep the returned pipe name. Set these values in VS Code user settings:
+
+```json
+{
+  "localAcp.enabled": true,
+  "localAcp.modelId": "<Custom Endpoint model ID>",
+  "localAcp.endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+  "localAcp.pipeName": "<pipe name from BB registration>"
+}
+```
+
+In a trusted local workspace with tool auto-approval disabled, run **Local ACP: Start Bridge** from the Command Palette. The VSIX comes with the Windows relay. For the source development workflow continue to use `scripts/start-windows.ps1`.
 
 The bridge extension defaults `chat.defaultToCopilotHarness` and `chat.editor.preferCopilotHarness` to `false` so VS Code can remember the Local harness for new chats. If the profile or workspace already sets either value to `true`, set it to `false` there and select **Local** once in the chat picker.
 

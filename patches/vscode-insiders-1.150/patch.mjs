@@ -27,6 +27,9 @@ if (typeof e[0] === 'string' && e[0].startsWith('local-acp-')) {
   /* vscode-local-acp.1.150 */
   const IWorkbenchEnvironmentService = ${build.environment}, IWorkspaceContextService = $e, IChatService = li;
   const IChatWidgetService = Pt, IConfigurationService = z, ILanguageModelsService = ${build.models}, IAgentSessionsService = ul;
+  const localAcpAllowed = o.get(IWorkbenchEnvironmentService).isExtensionDevelopment ||
+    (o.get(IConfigurationService).inspect('localAcp.enabled').userLocalValue === true &&
+      o.get(${build.trust}).isWorkspaceTrusted());
   const ChatViewPaneTarget = ${build.target}, URI = M, Response = ${build.response}, DisposableStore = L, CancellationToken = fe;
   const convertLegacyChatSessionTiming = ${build.timing};
   const ChatAgentLocation = { Chat: 'panel' }, ChatModeKind = { Agent: 'agent' }, ChatPermissionLevel = { Default: 'default' };
@@ -35,7 +38,7 @@ if (typeof e[0] === 'string' && e[0].startsWith('local-acp-')) {
     Streaming: 0, WaitingForConfirmation: 1, Executing: 2, WaitingForPostApproval: 3,
     Completed: 4, Cancelled: 5, WaitingForAuthentication: 6,
   } };
-  ${helpers.join('\n')}
+  ${helpers.join('\n').replaceAll('environment.isExtensionDevelopment', 'localAcpAllowed')}
   const accessor = o, args = e;
   ${branches}
   return undefined;
@@ -57,13 +60,19 @@ if (typeof e[0] === 'string' && e[0].startsWith('local-acp-')) {
 function patchCopilot(before, offset) {
   const replacement = `static {
     /* vscode-local-acp.1.150 */
-    this.localAcpPinnedEndpoint = process.env.LOCAL_ACP_ENDPOINT;
-    if (this.localAcpPinnedEndpoint) {
-      globalThis[Symbol.for('vscode-local-acp.redirect-guard.v1')] = this.localAcpPinnedEndpoint;
-    }
+    const endpoints = new Set([process.env.LOCAL_ACP_ENDPOINT].filter(Boolean));
+    Object.defineProperty(globalThis, Symbol.for('vscode-local-acp.redirect-guard.v2'), {
+      value: value => { endpoints.add(value); }
+    });
+    Object.defineProperty(globalThis, Symbol.for('vscode-local-acp.redirect-check.v2'), {
+      value: value => endpoints.has(value)
+    });
+    Object.defineProperty(globalThis, Symbol.for('vscode-local-acp.redirect-guard.v1'), {
+      value: process.env.LOCAL_ACP_ENDPOINT
+    });
   }
   async _fetch(e,n,r,o,a,s,c,l){let u=await this._fetchImpl(e,{method:n,headers:r,body:o,signal:a,
-    ...(e===globalThis[Symbol.for('vscode-local-acp.redirect-guard.v1')] ? {redirect:'error'} : {})},!!l.cache);`;
+    ...(globalThis[Symbol.for('vscode-local-acp.redirect-check.v2')](e) ? {redirect:'error'} : {})},!!l.cache);`;
   return Buffer.concat([before.subarray(0, offset), Buffer.from(replacement),
     before.subarray(offset + Buffer.byteLength(copilotAnchor))]);
 }

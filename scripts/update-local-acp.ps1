@@ -94,7 +94,10 @@ try {
         [IO.Directory]::Move($expanded, $package)
     }
     $editor = (Resolve-Path -LiteralPath (Join-Path $sourceRoot 'Code - Insiders.exe')).Path
+    $vsix = (Resolve-Path -LiteralPath (Join-Path $package 'local-acp-win32-x64.vsix')).Path
     $build = Invoke-InstalledPatch $package 'apply'
+    & (Join-Path $sourceRoot 'bin/code-insiders.cmd') --install-extension $vsix --force | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'VS Code could not install the Local ACP VSIX. Retry the installer after resolving the extension installation error.' }
     Copy-Item -LiteralPath (Join-Path $package 'scripts/start-windows.ps1') -Destination (Join-Path $root 'Start-LocalACP.ps1') -Force
     Copy-Item -LiteralPath (Join-Path $package 'scripts/update-local-acp.ps1') -Destination (Join-Path $root 'Update-LocalACP.ps1') -Force
     $state = Join-Path $stage 'current.json'
