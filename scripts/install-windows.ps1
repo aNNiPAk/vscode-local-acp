@@ -9,7 +9,7 @@ $cli = (Resolve-Path -LiteralPath (Join-Path $root 'dist/acp-agent/cli.js')).Pat
 $relay = (Resolve-Path -LiteralPath $(if ($RelayPath) { $RelayPath } else {
     $published = Join-Path $root 'packages/windows-pipe/publish/WindowsPipe.exe'
     if (Test-Path -LiteralPath $published -PathType Leaf) { $published }
-    else { Join-Path $root 'packages/windows-pipe/bin/Debug/net10.0-windows/WindowsPipe.exe' }
+    else { Join-Path $root 'packages/windows-pipe/bin/WindowsPipe.exe' }
 })).Path
 $bb = Get-BbInvocation $BbPath
 $current = @(Read-BbAgents $bb)

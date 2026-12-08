@@ -10,7 +10,7 @@ import { ClientSideConnection, ndJsonStream, PROTOCOL_VERSION } from '@agentclie
 import { listenOnWindowsPipe, listenOnWindowsPipePool } from '../dist/acp-agent/windows-listener.js';
 
 const executable = process.env.LOCAL_ACP_TEST_RELAY || fileURLToPath(new URL(
-  '../packages/windows-pipe/bin/Debug/net10.0-windows/WindowsPipe.exe', import.meta.url));
+  '../packages/windows-pipe/bin/WindowsPipe.exe', import.meta.url));
 const pipeName = () => 'vscode-local-acp-' + randomBytes(16).toString('hex');
 
 function launch(t, mode, name) {

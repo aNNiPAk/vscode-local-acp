@@ -29,8 +29,20 @@ try {
     }
 
     $relayDir = Join-Path $stage 'packages/windows-pipe/publish'
-    & dotnet publish packages/windows-pipe/WindowsPipe.csproj -c Release -r win-x64 --self-contained true -o $relayDir
-    if ($LASTEXITCODE -ne 0) { throw 'Could not publish the Windows named pipe relay.' }
+    $previousGoOS = $env:GOOS
+    $previousGoArch = $env:GOARCH
+    $previousCgo = $env:CGO_ENABLED
+    try {
+        $env:GOOS = 'windows'
+        $env:GOARCH = 'amd64'
+        $env:CGO_ENABLED = '0'
+        & go -C packages/windows-pipe build -trimpath -ldflags '-s -w' -o (Join-Path $relayDir 'WindowsPipe.exe') .
+        if ($LASTEXITCODE -ne 0) { throw 'Could not publish the Windows named pipe relay.' }
+    } finally {
+        $env:GOOS = $previousGoOS
+        $env:GOARCH = $previousGoArch
+        $env:CGO_ENABLED = $previousCgo
+    }
     & npm.cmd ci --prefix $stage --omit=dev
     if ($LASTEXITCODE -ne 0) { throw 'Could not stage bridge runtime dependencies.' }
 

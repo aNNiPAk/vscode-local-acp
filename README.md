@@ -8,7 +8,7 @@ Local ACP connects an Agent Client Protocol client, such as BB, to a local VS Co
 - Windows x64, PowerShell 7, Node.js 24.22.3 or newer 24.x, pnpm 12.16.0
 - Python and Visual Studio C++ tools with Windows SDK
 
-From the Local ACP checkout, run `npm ci`, `npm run build` and `dotnet build packages/windows-pipe/WindowsPipe.csproj`. Use .NET 10 SDK.
+From the Local ACP checkout, run `npm ci`, `npm run build` and `go -C packages/windows-pipe build -trimpath -o bin/WindowsPipe.exe .`. Use Go 1.25 or newer.
 
 Clone Local ACP to a short path such as `D:\acp` and run `git submodule update --init --depth 1`. The `editor/` submodule points to the exact commit of the [VS Code fork](https://github.com/aNNiPAk/vscode-local-acp-core) used for the build. Run `scripts/build-editor-windows.ps1` from the Local ACP checkout. Add `-PrepareOnly` to verify the pinned source without building. For Visual Studio or an SDK installed outside the default locations, configure `vs2026_install` and make the SDK's x64 `signtool.exe` available on PATH. The upstream packager may also require its SDK lookup to point at the actual installation directory.
 
@@ -30,9 +30,9 @@ Public builds are available under [Releases](https://github.com/aNNiPAk/vscode-l
 
 The **Build Local ACP for Windows** workflow publishes `local-acp-windows-x64.zip` for changes to `main` and pull requests. In **Actions → Build Local ACP for Windows → Run workflow**, enable **build_editor** and leave **release_tag** empty to build the matching Code - OSS archive separately from the pinned fork. The bridge's `build-info.json` records both commits.
 
-Unpack the bridge archive and use an existing compatible editor build. The bridge includes its Node dependencies and Windows relay. Use the existing x64 Node.js installation on the destination PC. Launch it with the bridge archive's `scripts/start-windows.ps1 -Editor '<path to Code - OSS.exe>'` plus the workspace, profile, model, endpoint and pipe arguments described above. Register the bridge from its intended permanent directory. For an existing BB registration, extract an update to a staging directory and copy the bridge files into the original bridge directory after stopping it, so BB's configured paths stay valid.
+Unpack the bridge archive and use an existing compatible editor build. The bridge includes its Node dependencies and the Go Windows relay. The destination PC only needs Node.js. Stop the bridge and close its BB sessions before replacing the relay, then restart both sides. Use the existing x64 Node.js installation on the destination PC. Launch it with the bridge archive's `scripts/start-windows.ps1 -Editor '<path to Code - OSS.exe>'` plus the workspace, profile, model, endpoint and pipe arguments described above. Register the bridge from its intended permanent directory. For an existing BB registration, extract an update to a staging directory and copy the bridge files into the original bridge directory after stopping it, so BB's configured paths stay valid.
 
-To package the bridge on your own PC, run `scripts/package-bridge-windows.ps1 -OutputDirectory D:\acp-artifacts` with Node.js, npm and the .NET 10 SDK.
+To package the bridge on your own PC, run `scripts/package-bridge-windows.ps1 -OutputDirectory D:\acp-artifacts` with Node.js, npm and Go 1.25 or newer.
 
 To publish a release, tag a verified commit on `main` and push the tag. The workflow publishes the release after the bridge build and checksum check pass:
 
