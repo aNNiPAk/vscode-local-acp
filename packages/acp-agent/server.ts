@@ -15,6 +15,7 @@ export interface EditorBackend {
   additionalDirectories?: readonly string[];
   registerMcp?(servers: readonly McpServer[], workspace: string): Promise<() => void>;
   configOptions?(sessionId?: string): Promise<SelectOption[] | undefined>;
+  currentModelOption?(sessionId: string): Promise<SelectOption | undefined>;
   saveConfigOption?(sessionId: string, optionId: string, value: string): Promise<void>;
   catalog?: {
     list(workspace: string, cursor?: string): Promise<ListSessionsResponse>;
@@ -125,10 +126,10 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
       requireHandshake();
       await checkDirectories(additionalDirectories ?? undefined);
       const workspace = await canonicalWorkspace(cwd);
-      const configOptions = await backend.configOptions?.();
       const { meta, release } = await prepareMcp(mcpServers, workspace);
       try {
         const sessionId = await backend.create(workspace);
+        const configOptions = await backend.configOptions?.(sessionId);
         if (closed) throw RequestError.requestCancelled();
         if (!sessionId || sessions.has(sessionId) || active.has(sessionId)) {
           throw RequestError.internalError(undefined, 'Invalid new session identity');
@@ -165,12 +166,12 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
         let release: (() => void) | undefined;
         try {
           const workspace = await canonicalWorkspace(cwd);
-          const configOptions = await backend.configOptions?.(sessionId);
           const mcp = await prepareMcp(mcpServers, workspace);
           release = mcp.release;
           if (controller.signal.aborted) throw RequestError.requestCancelled();
           const history = await catalog.open(workspace, sessionId, controller.signal);
           if (!history) throw RequestError.resourceNotFound();
+          const configOptions = await backend.configOptions?.(sessionId);
           for await (const update of history) {
             if (controller.signal.aborted) throw RequestError.requestCancelled();
             await client.sessionUpdate({ sessionId, update });
@@ -194,7 +195,7 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
       const option = configOptions?.find(item => item.id === configId);
       // Older BB agent registrations use this placeholder for the native model.
       if (configOptions && option?.id === 'model' && value === 'vscode-local' &&
-          !option.options.some(item => item.value === value)) {
+          (backend.currentModelOption || !option.options.some(item => item.value === value))) {
         return { configOptions };
       }
       if (!configOptions || !option || !option.options.some(item => item.value === value)) {
@@ -237,8 +238,28 @@ export function serve(backend: EditorBackend, input: Readable, output: Writable,
     }, sessions.has(sessionId) ? sessionId : undefined, result => ({ cancelled: result.stopReason === 'cancelled' })),
     async cancel({ sessionId }) { active.get(sessionId)?.abort(); },
   }), ndJsonStream(Writable.toWeb(output), Readable.toWeb(input)));
+  let refreshing = false;
+  const timer = backend.currentModelOption && setInterval(async () => {
+    if (closed || refreshing) return;
+    refreshing = true;
+    try {
+      for (const [sessionId, snapshot] of sessions) {
+        if (!snapshot || savingConfig.has(sessionId)) continue;
+        try {
+          const model = await backend.currentModelOption?.(sessionId);
+          if (!model || closed || savingConfig.has(sessionId) || sessions.get(sessionId) !== snapshot) continue;
+          const previous = snapshot.find(option => option.id === model.id);
+          if (JSON.stringify(previous) === JSON.stringify(model)) continue;
+          const configOptions = [model, ...snapshot.filter(option => option.id !== model.id)];
+          sessions.set(sessionId, configOptions);
+          await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'config_option_update', configOptions } });
+        } catch { /* The editor may be closing the chat or the connection. */ }
+      }
+    } finally { refreshing = false; }
+  }, 1000).unref();
   void connection.closed.then(() => {
     closed = true;
+    if (timer) clearInterval(timer);
     for (const turn of active.values()) turn.abort();
     for (const release of mcpRegistrations.values()) release();
     mcpRegistrations.clear();

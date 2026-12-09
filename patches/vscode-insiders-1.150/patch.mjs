@@ -32,7 +32,7 @@ if (typeof e[0] === 'string' && e[0].startsWith('local-acp-')) {
       o.get(${build.trust}).isWorkspaceTrusted());
   if (e[0] === 'local-acp-follow-model') {
     return localAcpAllowed && !o.get(IWorkbenchEnvironmentService).remoteAuthority
-      ? { version: 1, embeddedContext: false, multiRoot: false } : undefined;
+      ? { version: 1, embeddedContext: false, multiRoot: false, modelSync: true } : undefined;
   }
   const ChatViewPaneTarget = ${build.target}, URI = M, Response = ${build.response}, DisposableStore = L, CancellationToken = fe;
   const convertLegacyChatSessionTiming = ${build.timing};

@@ -40,7 +40,7 @@ Enable the built-in **GitHub Copilot Chat** extension in the profile and configu
 }
 ```
 
-In a trusted local workspace with tool auto-approval disabled, run **Local ACP: Start Bridge** from the Command Palette. Before each ACP turn, the bridge uses the model selected in the linked VS Code chat. The model must be a supported local Custom Endpoint. To use a fixed model, set `localAcp.followChatModel` to `false` and set `localAcp.modelId` and `localAcp.endpoint`. The VSIX comes with the Windows relay. For the source development workflow continue to use `scripts/start-windows.ps1`.
+In a trusted local workspace with tool auto-approval disabled, run **Local ACP: Start Bridge** from the Command Palette. The BB model picker and the linked VS Code chat synchronize while the ACP session is open. Before each turn, the bridge validates the VS Code selection against the permitted local Custom Endpoint models. To use a fixed model, set `localAcp.followChatModel` to `false` and set `localAcp.modelId` and `localAcp.endpoint`. The VSIX comes with the Windows relay. For source development use `scripts/start-windows.ps1`.
 
 The bridge extension defaults `chat.defaultToCopilotHarness` and `chat.editor.preferCopilotHarness` to `false` so VS Code can remember the Local harness for new chats. If the profile or workspace already sets either value to `true`, set it to `false` there and select **Local** once in the chat picker.
 

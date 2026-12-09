@@ -1,7 +1,7 @@
 {
   "name": "vscode-local-acp",
   "publisher": "local-acp",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "displayName": "Local ACP",
   "description": "Connect a local ACP client to VS Code chat.",
   "type": "module",

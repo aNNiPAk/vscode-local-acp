@@ -105,7 +105,7 @@ async function createBackend({ modelId, endpoint, enableBbMcp, workspaceState, f
   const { liveResponseUpdates } = await import(pathToFileURL(path.join(root, 'dist/vscode-bridge/tool-updates.js')).href);
   const capabilities = followChatModel ? await vscode.commands.executeCommand(
     'workbench.action.chat.inspectChatModel', 'local-acp-follow-model') : undefined;
-  if (followChatModel && capabilities?.version !== 1) throw Error('This editor patch does not support following the chat model.');
+  if (followChatModel && capabilities?.modelSync !== true) throw Error('Update the editor patch to synchronize the chat model.');
   const embeddedContext = followChatModel ? capabilities.embeddedContext === true : await vscode.commands.executeCommand(
     'workbench.action.chat.inspectChatModel', 'local-acp-validate-model', modelId, endpoint, 'context-v2') === true;
   const multiRoot = followChatModel ? capabilities.multiRoot === true : await vscode.commands.executeCommand(
@@ -122,7 +122,18 @@ async function createBackend({ modelId, endpoint, enableBbMcp, workspaceState, f
   let writingPreferences = Promise.resolve();
   let mcpBusy = false;
   let mcpOwner;
+  async function currentModelOption(sessionId) {
+    const state = await command('model-options', sessionId);
+    if (!Array.isArray(state?.options)) return undefined;
+    return {
+      id: 'model', category: 'model', name: 'Model', type: 'select',
+      currentValue: state.currentValue ?? 'vscode-local',
+      options: state.currentValue ? state.options :
+        [{ value: 'vscode-local', name: 'Select a local model' }, ...state.options],
+    };
+  }
   return {
+    ...(followChatModel && { currentModelOption }),
     embeddedContext,
     additionalDirectories: multiRoot && additionalDirectories.length ? additionalDirectories : undefined,
     ...(enableBbMcp && {
@@ -171,6 +182,7 @@ async function createBackend({ modelId, endpoint, enableBbMcp, workspaceState, f
       if (!followChatModel && !Array.isArray(options)) return undefined;
       if (options && !options.some(option => option.value === modelId)) throw Error('The configured local model is unavailable.');
       const config = [
+        ...(followChatModel && sessionId ? [await currentModelOption(sessionId)].filter(Boolean) : []),
         ...(options ? [{ id: 'model', category: 'model', name: 'Model', type: 'select', currentValue: modelId, options }] : []),
         { id: 'mode', category: 'mode', name: 'Mode', type: 'select', currentValue: 'agent', options: [
           { value: 'agent', name: 'Agent' }, { value: 'ask', name: 'Ask' }, { value: 'edit', name: 'Edit' },
@@ -183,13 +195,20 @@ async function createBackend({ modelId, endpoint, enableBbMcp, workspaceState, f
       await writingPreferences;
       const saved = workspaceState.get(preferenceKey, {})[sessionKey(sessionId)];
       return config.map(option => {
-        const value = saved?.[option.id];
+        const value = followChatModel && option.id === 'model' ? undefined : saved?.[option.id];
         return option.options.some(item => item.value === value)
           ? { ...option, currentValue: value }
           : option;
       });
     },
     async saveConfigOption(sessionId, optionId, value) {
+      if (followChatModel && optionId === 'model') {
+        const { RequestError } = await import('@agentclientprotocol/sdk');
+        if (value === 'vscode-local' || await command('set-model', sessionId, undefined, undefined, undefined, value) !== true) {
+          throw RequestError.invalidParams(undefined, 'The linked VS Code chat could not switch to that local model.');
+        }
+        return;
+      }
       if (!workspaceState) return;
       const write = writingPreferences.then(async () => {
         const key = sessionKey(sessionId);
