@@ -413,7 +413,7 @@ function activate(context) {
       const { readBridgeSettings } = await import(pathToFileURL(path.join(root, 'dist/vscode-bridge/settings.js')).href);
       const settings = {
         workspaceState: context.workspaceState,
-        ...readBridgeSettings(fromUser, runtimeRoot, legacy ? process.env : undefined),
+        ...await readBridgeSettings(fromUser, runtimeRoot, legacy ? process.env : undefined),
         setPhase: value => { phase = value; },
         diagnostics: { write, debug: process.env.LOCAL_ACP_DEBUG === '1' },
       };
@@ -448,6 +448,7 @@ function activate(context) {
       started?.('error', undefined, errorCode);
       void vscode.window.showErrorMessage([
         'Enable Local ACP in user settings first.', 'Enable the built-in GitHub Copilot Chat extension in this profile first.',
+        'Open BB and run Update-LocalACP.ps1 to configure the connection.',
       ].includes(error?.message) ? error.message :
         'Local ACP could not start. Check the workspace, model, relay, and auto-approval settings.');
     } finally {

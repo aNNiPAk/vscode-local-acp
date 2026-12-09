@@ -104,6 +104,13 @@ try {
     [ordered]@{ package = $packageName; editor = $editor; commit = $build.Commit; source = $sourceRoot } |
         ConvertTo-Json | Set-Content -LiteralPath $state -Encoding utf8
     [IO.File]::Move($state, $currentFile, $true)
+    try {
+        & (Join-Path $package 'scripts/install-windows.ps1') -KeepExisting | Out-Null
+    } catch {
+        if (!(Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'LocalACP/connection.json') -PathType Leaf)) {
+            Write-Warning 'BB connection was not configured. Start BB and rerun Update-LocalACP.ps1.'
+        }
+    }
     [pscustomobject]@{ Editor = $editor; Commit = $build.Commit
         Start = Join-Path $root 'Start-LocalACP.ps1'; Update = Join-Path $root 'Update-LocalACP.ps1' }
 } finally {

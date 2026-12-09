@@ -32,12 +32,11 @@ The alternative installer `scripts/prepare-insiders-1.150.ps1` prepares a separa
 
 ## Run
 
-Enable the built-in **GitHub Copilot Chat** extension in the profile and configure a Custom Endpoint model. For BB, run `scripts/install-windows.ps1` from the bridge package if needed and keep the returned pipe name. Set these values in VS Code user settings:
+Enable the built-in **GitHub Copilot Chat** extension in the profile and configure a Custom Endpoint model. Keep BB running when installing or updating Local ACP so the updater can register the agent or reuse its existing channel. The bridge reads the channel automatically. Enable Local ACP in VS Code user settings:
 
 ```json
 {
-  "localAcp.enabled": true,
-  "localAcp.pipeName": "<pipe name from BB registration>"
+  "localAcp.enabled": true
 }
 ```
 
